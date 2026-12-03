@@ -1,6 +1,6 @@
-# Änderungen am Perkys Binder – NLBinder v.0.1.3 by perkys & edited by KOBiRO
+# Änderungen am Perkys Binder – NLBinder v.0.1.4 by perkys & edited by KOBiRO
 
-Stand: 17. November 2026, **v0.1.3 mit bearbeitbaren Spray-Punkten und Navigationstouren**. Die Abschnitte 1 bis 35 dokumentieren die früheren Stände; Abschnitt 36 ergänzt v0.1.3.
+Stand: 18. November 2026, **v0.1.4 mit neuem Wantedsystem und flachem Speed-Katalog**. Die Abschnitte 1 bis 36 dokumentieren die früheren Stände; Abschnitt 37 ergänzt v0.1.4.
 
 Die Grundlage ist der vorhandene Perkys/NLBinder. Die Änderungen erweitern dessen bestehende Oberfläche und verwenden weiterhin die vorhandenen ImGui-Komponenten, Karten, Schalter und Darstellungseinstellungen. Der Ordner KOBiRO_ASI diente als funktionale Referenz für die Overlay-Erweiterung; seine Oberfläche wurde nicht als neue Binder-Oberfläche übernommen.
 
@@ -1254,3 +1254,19 @@ Der Nutzer bestätigte nach Einspielen des vorläufigen r18-Stands, dass der ang
 - Spray-Ziele verbrauchen weiterhin keinen der 20 gespeicherten GPS-Plätze. Automatische Polizeifunk-Ortung bleibt entfernt.
 - Neue Gesamttests, Release-Build, eingebettete Helfer und aktuelle Versionsmeldung werden geprüft; tatsächliche Ergebnisse stehen im v0.1.3-Prüfnachweis.
 - Neue NLBinder.asi, vollständige aktuelle Quellen und Changelogs als NLBinder-v0.1.3 vorbereitet; frühere Veröffentlichungen und Desktop-Exporte erhalten.
+
+## 37. Veröffentlichung v0.1.4 – 18. November 2026
+
+- Neues Wantedlistenformat mit Fahndungslevel, Wantedpunkten und Taten unterstützt; bestehende Online-Daten und aktuelle SA-MP-Spieler-IDs weiterverwendet.
+- API-Punkte aus wanted und Level aus wantedStars übernommen; fehlende Taten über die serverseitige Wantedliste ergänzt, ohne Detailwerte zu erfinden.
+- Begrenzte automatische Wantedlisten-Abfrage bei aktiviertem Overlay und bestätigter Polizeimitgliedschaft ergänzt: mindestens 20 Sekunden Abstand, höchstens drei Sekunden gezielte Antwortausblendung, manuelle Listen bleiben sichtbar.
+- Offene Abfragen bei Rollen-, Server- und Sitzungswechsel verworfen; belegte Eingabe, Dialoge, andere Binder-Fenster, Synchronisierung und Speed-Ablauf beachtet. Wanteddaten 20 Sekunden frisch und höchstens 60 Sekunden als Cache behandelt, ohne allgemeine Online-Berechtigungen zu ändern.
+- Wantedoverlay auf NAME (ID) - WP-Level: Wert - WPS: Wert - Taten: Wert erweitert. Fehlende Details nicht aus der Punktzahl geraten.
+- Spielerabhängige Farben ergänzt: 0–29 Wantedpunkte grün, 30–39 orange, ab 40 rot. Die in der Anfrage offene Spanne 20–29 bleibt grün.
+- Kopflabel auf die kurze Anzeige [GESUCHT - Wantedpunkte] mit denselben Punktfarben angepasst; native Namenssichtbarkeit, Fahrzeugunterstützung und Polizeiberechtigung beibehalten.
+- /speed auf den neuen flachen /su-Katalog umgestellt: direkten Geschwindigkeitsverstoß ab 20 km/h mit jetzt 8 Wantedpunkten auswählen und die geprüfte Spieler-ID automatisch absenden.
+- Entfallenen Kategorie-Dialog nicht mehr vorausgesetzt; Schutz vor fremden Dialogen, doppelten Antworten, Zeitüberschreitung und unberechtigter Nutzung beibehalten.
+- Hafenarbeiter als achtzehnte Jobdefinition ergänzt. Die normale Lohnmeldung mit dem Prefix `Hafenarbeiter:` wird als Einkommen erfasst; `/jobskills` kann die Punkte dieses Jobs ebenfalls übernehmen.
+- Startmeldung und Menüversion auf 0.1.4 angehoben; Credits perkys & edited by KOBiRO erhalten.
+- Neue Parser-, Darstellungs- und Speed-Regressionen sowie Gesamttests und Release-Build vorgesehen; tatsächlich ausgeführte Prüfungen stehen im v0.1.4-Prüfnachweis.
+- Bestehende Spray-/Flaggentouren, bearbeitbare Spray-Liste, GPS und Browser erhalten; frühere Veröffentlichungen und Desktop-Exporte nicht überschrieben.

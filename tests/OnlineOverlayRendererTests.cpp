@@ -4,6 +4,7 @@
 
 #include "../include/OnlineOverlayController.h"
 #include "../include/OnlineOverlayRenderer.h"
+#include "../include/WantedPresentation.h"
 #include "../include/OnlineDataManager.h"
 #include "../include/OnlinePlayerInfoService.h"
 #include "../include/SettingsManager.h"
@@ -666,6 +667,51 @@ bool TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts() {
     return true;
 }
 
+bool TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay() {
+    using namespace keybinder;
+    SettingsManager settings;
+    settings.GetMutable().online_enabled = true;
+    settings.GetMutable().online_wanted_overlay_enabled = true;
+    settings.GetMutable().online_wanted_overlay_min = 1;
+    settings.GetMutable().online_wanted_overlay_max = 0;
+    OnlineDataManager manager;
+    std::vector<OnlinePlayerInfo> players;
+    players.push_back(BuildRawPlayer("9001", "SchweineBacke", std::string(), "Ballas"));
+    players.push_back(BuildRawPlayer("9002", "GebriL", std::string(), "Ballas"));
+    players.push_back(BuildRawPlayer("9003", "Orange", std::string(), "Ballas"));
+    players[0].wanted = 40; players[0].wantedLevel = 4; players[0].wantedCrimes = 3;
+    players[1].wanted = 6; players[1].wantedLevel = 0; players[1].wantedCrimes = 1;
+    players[2].wanted = 30; players[2].wantedLevel = 3; players[2].wantedCrimes = 2;
+    manager.UpdateFromPlayers(players, 12345, "Officer");
+    OnlineGameOverlayState game;
+    game.connected = true;
+    game.players = {{1, "SchweineBacke"}, {2, "GebriL"}, {3, "Orange"}};
+    OnlineOverlayController controller;
+    controller.Initialize(&settings, &manager);
+    controller.SetGameStateProvider([&]() { return game; });
+    controller.Update(0.0f);
+    const auto& wanted = controller.GetWantedOverlayData();
+    ASSERT_TRUE(wanted.visible);
+    ASSERT_EQ(wanted.countRows.size(), std::size_t(3));
+    ASSERT_EQ(wanted.countRows[0].displayText, std::string("SchweineBacke (1) - WP-Level: 4 - WPS: 40 - Taten: 3"));
+    ASSERT_EQ(wanted.countRows[2].displayText, std::string("GebriL (2) - WP-Level: 0 - WPS: 6 - Taten: 1"));
+    ASSERT_EQ(wanted.countRows[0].textColorRgb, std::optional<std::uint32_t>(0x00FF3030u));
+    ASSERT_EQ(wanted.countRows[1].textColorRgb, std::optional<std::uint32_t>(0x00FFAA33u));
+    ASSERT_EQ(wanted.countRows[2].textColorRgb, std::optional<std::uint32_t>(0x0066DD66u));
+    OnlineOverlayRenderer renderer;
+    renderer.Initialize(&settings, &manager);
+    renderer.SetOverlayController(&controller);
+    ImGuiScope imgui;
+    imgui.BeginFrame();
+    renderer.RenderPersistentOverlays();
+    const auto* window = FindWindow("##PersistentOverlay_Wanted");
+    ASSERT_TRUE(window != nullptr);
+    ASSERT_TRUE(window->Size.x > 220.0f); // The full record is no longer forced into the old 220px count card.
+    ASSERT_TRUE(!window->DrawList->VtxBuffer.empty());
+    imgui.EndFrame();
+    return true;
+}
+
 bool TestWantedOverlayDisabledByDefault() {
     SettingsManager settings;
     settings.GetMutable().online_enabled = true;
@@ -900,6 +946,7 @@ bool TestPlayerAffiliationAlwaysUsesCurrentSnapshotRatherThanSavedNotes() {
     ASSERT_EQ(controller.GetMarkerStates()[0].affiliation, std::string("Red County Brotherhood"));
     OnlineSnapshot snapshot = manager.GetSnapshot();
     snapshot.fetchStatus = OnlineFetchStatus::Offline;
+    snapshot.snapshotTime = std::chrono::steady_clock::now() - std::chrono::seconds(61);
     manager.SetSnapshotForTesting(snapshot);
     controller.Update(0.0f);
     ASSERT_EQ(controller.GetMarkerStates()[0].affiliation, std::string("Unbekannt"));
@@ -1160,6 +1207,7 @@ int RunOnlineOverlayRendererTests() {
     RUN_TEST(TestWantedOverlayMaxZeroMeansNoUpperLimit);
     RUN_TEST(TestWantedOverlaySwapsInvertedRange);
     RUN_TEST(TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts);
+    RUN_TEST(TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay);
     RUN_TEST(TestWantedOverlayDisabledByDefault);
     RUN_TEST(TestGameHudUsesLiveStateAndOriginalAppearance);
     RUN_TEST(TestPlayerListsRespectIndependentFriendAndEnemyVisibility);

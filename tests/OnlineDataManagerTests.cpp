@@ -558,6 +558,152 @@ bool TestLiveAffiliationUsesFreshNamedPlayerRatherThanCachedOwnLabel() {
     return true;
 }
 
+bool TestWantedApiPointsStarsAndOptionalCrimesRemainDistinct() {
+    std::vector<OnlinePlayerInfo> parsed;
+    ASSERT_TRUE(OnlinePlayerInfoService::ParsePlayersResponse(
+        R"({"players":[{"id":"account-id","name":"GebriL","level":27,"wanted":6,"wantedStars":0}]})", parsed));
+    ASSERT_EQ(parsed.size(), std::size_t(1));
+    ASSERT_EQ(parsed[0].wanted, 6);
+    ASSERT_TRUE(parsed[0].wantedLevel && *parsed[0].wantedLevel == 0);
+    ASSERT_TRUE(!parsed[0].wantedCrimes);
+    auto player = OnlineDataManager::NormalizePlayer(parsed[0]);
+    ASSERT_EQ(player.level, 27); // Account level is not the wanted level.
+    ASSERT_EQ(player.wanted, 6);
+    ASSERT_TRUE(player.wantedLevel && *player.wantedLevel == 0 && !player.wantedCrimes);
+    ASSERT_TRUE(OnlinePlayerInfoService::ParsePlayersResponse(
+        R"({"players":[{"name":"Wanted","level":9,"wanted":40,"wantedStars":4,"wantedCrimes":3}]})", parsed));
+    player = OnlineDataManager::NormalizePlayer(parsed[0]);
+    ASSERT_TRUE(player.wantedLevel && *player.wantedLevel == 4 && player.wantedCrimes && *player.wantedCrimes == 3);
+    ASSERT_TRUE(OnlinePlayerInfoService::ParsePlayersResponse(
+        R"({"players":[{"name":"None","level":9,"wanted":null,"wantedStars":null,"wantedCrimes":null}]})", parsed));
+    ASSERT_TRUE(parsed[0].wanted == 0 && !parsed[0].wantedLevel && !parsed[0].wantedCrimes);
+    ASSERT_TRUE(!OnlinePlayerInfoService::ParsePlayersResponse(
+        R"({"players":[{"name":"Invalid","level":9,"wanted":40,"wantedStars":-1}]})", parsed));
+    return true;
+}
+
+bool TestServerWantedListIsCurrentWithoutChangingAffiliationsOrApiPlayers() {
+    OnlineDataManager manager;
+    auto raw = BuildRawPlayer("real-account-id", "SchweineBacke", "LSPD");
+    raw.wanted = 40; raw.wantedLevel = 4;
+    manager.UpdateFromPlayers({raw}, 1);
+    const auto now = WantedListTracker::Clock::now();
+    manager.SetWantedSession("server:7777/officer");
+    ASSERT_TRUE(!manager.ObserveWantedServerChat("GebriL - Level 0 (6 Wantedpunkte, 1 Taten)", now));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", now));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("GebriL - Level 0 (6 Wantedpunkte, 1 Taten)", now));
+    auto result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(result.IsWantedLive() && result.IsWantedUsable() && result.WantedPlayers().size() == 2);
+    ASSERT_EQ(result.players.size(), std::size_t(1));
+    ASSERT_TRUE(!result.players[0].wantedCrimes);
+    ASSERT_EQ(result.WantedPlayers()[0].affiliation, std::string("LSPD"));
+    ASSERT_EQ(result.WantedPlayers()[0].id, std::string("real-account-id"));
+    ASSERT_TRUE(result.WantedPlayers()[0].wantedCrimes && *result.WantedPlayers()[0].wantedCrimes == 3);
+    ASSERT_TRUE(result.WantedPlayers()[1].wantedLevel && *result.WantedPlayers()[1].wantedLevel == 0);
+    ASSERT_TRUE(!manager.GetLiveAffiliationFor("GebriL")); // A server wanted row does not grant a faction role.
+    raw.wanted = 0; raw.wantedLevel = 0;
+    manager.UpdateFromPlayers({raw}, 2); // Lagging API poll must not overwrite a fresh personal response.
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(result.players[0].wanted == 0 && result.WantedPlayers()[0].wanted == 40);
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now));
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(result.IsWantedLive() && result.WantedPlayers().size() == 2);
+    ASSERT_TRUE(manager.ObserveWantedServerChat("Es werden keine Spieler gesucht.", now));
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(result.IsWantedLive() && result.WantedPlayers().empty());
+    manager.SetWantedSession("other-server:7777/officer");
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(!result.wantedOverride && !result.players[0].wantedCrimes);
+    return true;
+}
+
+bool TestWantedCacheCannotKeepOldCrimeCountsAfterAnApiWantedChange() {
+    const auto now = WantedListTracker::Clock::now();
+    OnlineDataManager manager;
+    auto raw = BuildRawPlayer("id", "SchweineBacke");
+    raw.wanted = 40; raw.wantedLevel = 4;
+    manager.UpdateFromPlayers({raw}, 1);
+    manager.SetWantedSession("server/account");
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now - std::chrono::seconds(21)));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", now - std::chrono::seconds(21)));
+    auto snapshot = manager.GetSnapshotCopy();
+    ASSERT_TRUE(snapshot.IsWantedLive() && snapshot.WantedPlayers()[0].wantedCrimes
+        && *snapshot.WantedPlayers()[0].wantedCrimes == 3);
+    raw.wanted = 41;
+    manager.UpdateFromPlayers({raw}, 2);
+    snapshot = manager.GetSnapshotCopy();
+    ASSERT_TRUE(snapshot.IsWantedLive() && snapshot.WantedPlayers()[0].wanted == 41 && !snapshot.WantedPlayers()[0].wantedCrimes);
+    raw.wanted = 40; raw.wantedLevel = 5;
+    manager.UpdateFromPlayers({raw}, 3);
+    snapshot = manager.GetSnapshotCopy();
+    ASSERT_TRUE(snapshot.WantedPlayers()[0].wantedLevel && *snapshot.WantedPlayers()[0].wantedLevel == 5
+        && !snapshot.WantedPlayers()[0].wantedCrimes);
+    raw.wanted = 0; raw.wantedLevel = 0;
+    manager.UpdateFromPlayers({raw}, 4);
+    snapshot = manager.GetSnapshotCopy();
+    ASSERT_TRUE(snapshot.WantedPlayers()[0].wanted == 0 && !snapshot.WantedPlayers()[0].wantedCrimes);
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now - std::chrono::seconds(61)));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", now - std::chrono::seconds(61)));
+    snapshot = manager.GetSnapshotCopy();
+    ASSERT_TRUE(!snapshot.wantedOverride && snapshot.WantedPlayers()[0].wanted == 0);
+    return true;
+}
+
+bool TestPlainSnapshotReadsExpireApiWantedDataWithoutRefreshCalls() {
+    OnlineDataManager manager;
+    for (const int age : {21, 61}) {
+        auto injected = BuildSnapshotSecondsAgo(age);
+        injected.fetchStatus = OnlineFetchStatus::Live; // Stored flag is deliberately obsolete.
+        injected.players[0].wanted = 40;
+        injected.players[0].wantedLevel = 4;
+        manager.SetSnapshotForTesting(injected);
+        auto result = manager.GetSnapshotCopy(); // No RefreshFetchStatus call is allowed here.
+        ASSERT_EQ(result.fetchStatus, age == 21 ? OnlineFetchStatus::Stale : OnlineFetchStatus::Offline);
+        ASSERT_TRUE(!result.IsWantedLive());
+        ASSERT_EQ(result.IsWantedUsable(), age == 21);
+        manager.SetWantedSession("server/account");
+        const auto expired = WantedListTracker::Clock::now() - std::chrono::seconds(61);
+        ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", expired));
+        ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", expired));
+        result = manager.GetSnapshotCopy(); // Expired personal list cannot revive old API data either.
+        ASSERT_TRUE(!result.wantedOverride && !result.IsWantedLive());
+        ASSERT_EQ(result.IsWantedUsable(), age == 21);
+        manager.SetWantedSession("");
+    }
+    auto current = BuildSnapshotSecondsAgo(0);
+    current.fetchStatus = OnlineFetchStatus::Live;
+    current.players[0].wanted = 6;
+    manager.SetSnapshotForTesting(current);
+    ASSERT_TRUE(manager.GetSnapshotCopy().IsWantedLive());
+    return true;
+}
+
+bool TestServerWantedFreshnessNeverChangesGeneralApiAuthorization() {
+    OnlineDataManager manager;
+    auto old = BuildSnapshotSecondsAgo(61);
+    old.fetchStatus = OnlineFetchStatus::Offline;
+    old.players[0].isFaction = true; old.players[0].affiliation = "LSPD";
+    manager.SetSnapshotForTesting(old);
+    manager.SetWantedSession("server/account");
+    const auto now = WantedListTracker::Clock::now();
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", now));
+    auto result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(!result.IsUsable() && result.IsWantedLive());
+    ASSERT_TRUE(!manager.GetLiveAffiliationFor("Finn"));
+    ASSERT_EQ(result.players[0].name, std::string("Finn"));
+    ASSERT_EQ(result.WantedPlayers()[0].name, std::string("SchweineBacke"));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", now - std::chrono::seconds(30)));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", now - std::chrono::seconds(30)));
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(!result.IsWantedLive() && result.IsWantedUsable() && !result.IsUsable());
+    manager.Shutdown();
+    result = manager.GetSnapshotCopy();
+    ASSERT_TRUE(!result.wantedOverride);
+    return true;
+}
+
 int RunOnlineDataManagerTests() {
     g_state = {};
 
@@ -578,6 +724,11 @@ int RunOnlineDataManagerTests() {
     RUN_TEST(TestOldSuccessfulSnapshotTransitionsToOfflineAfterFailure);
     RUN_TEST(TestSnapshotCopyRemainsImmutableAfterSubsequentUpdate);
     RUN_TEST(TestLiveAffiliationUsesFreshNamedPlayerRatherThanCachedOwnLabel);
+    RUN_TEST(TestWantedApiPointsStarsAndOptionalCrimesRemainDistinct);
+    RUN_TEST(TestServerWantedListIsCurrentWithoutChangingAffiliationsOrApiPlayers);
+    RUN_TEST(TestWantedCacheCannotKeepOldCrimeCountsAfterAnApiWantedChange);
+    RUN_TEST(TestPlainSnapshotReadsExpireApiWantedDataWithoutRefreshCalls);
+    RUN_TEST(TestServerWantedFreshnessNeverChangesGeneralApiAuthorization);
 
     std::printf("OnlineDataManagerTests: %d passed, %d failed\n", g_state.passed, g_state.failed);
     return g_state.failed;

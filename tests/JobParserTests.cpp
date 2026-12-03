@@ -329,10 +329,20 @@ bool TestEmbeddedJobEarningsWithGermanThousandsSeparator() {
         ASSERT_EQ(earnings[0].jobId, definition.id);
         ASSERT_EQ(earnings[0].type, std::string("earning"));
         ASSERT_EQ(earnings[0].amount, 2940);
+        const auto bonus = parser.Parse(BuildChatEvent(definition.name +
+            ": Für das erfolgreiche Beenden deiner Tätigkeit erhältst du 2.940$ zum nächsten Zahltag (inkl. Bonus Gefragter Beruf).",
+            definition.name), snapshot);
+        ASSERT_EQ(bonus.size(), static_cast<std::size_t>(1));
+        ASSERT_EQ(bonus[0].jobId, definition.id);
+        ASSERT_EQ(bonus[0].type, std::string("earning"));
+        ASSERT_EQ(bonus[0].amount, 2940);
     }
     ASSERT_TRUE(parser.Parse(BuildChatEvent(
         "Holzfäller: Für das erfolgreiche Beenden deiner Tätigkeit erhältst du 2.94$ zum nächsten Zahltag.",
         "Holzfäller"), snapshot).empty());
+    ASSERT_TRUE(parser.Parse(BuildChatEvent(
+        "Hafenarbeiter: Du hast 2.940$ gesehen (inkl. Bonus Gefragter Beruf).",
+        "Hafenarbeiter"), snapshot).empty());
     return true;
 }
 

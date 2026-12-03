@@ -166,6 +166,7 @@ void OnlineDataManager::Initialize() {
     {
         std::lock_guard<std::mutex> lock(snapshotMutex_);
         snapshot_ = OnlineSnapshot{};
+        wantedTracker_.Reset();
         hasSuccessfulSnapshot_ = false;
         lastFetchSucceeded_ = false;
     }
@@ -179,6 +180,8 @@ void OnlineDataManager::Shutdown() {
     if (workerThread_.joinable()) {
         workerThread_.join();
     }
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+    wantedTracker_.Reset();
 }
 
 void OnlineDataManager::UpdateSettings(bool enabled, const std::string& localPlayerName) {
@@ -227,7 +230,76 @@ void OnlineDataManager::UpdateFromPlayers(const std::vector<OnlinePlayerInfo>& r
 
 OnlineSnapshot OnlineDataManager::GetSnapshotCopy() const {
     std::lock_guard<std::mutex> lock(snapshotMutex_);
-    return snapshot_;
+    return BuildWantedSnapshotLocked(WantedListTracker::Clock::now());
+}
+
+void OnlineDataManager::SetWantedSession(const std::string& identity) {
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+    wantedTracker_.SetSession(identity);
+}
+
+bool OnlineDataManager::ObserveWantedServerChat(const std::string& text, WantedListTracker::Clock::time_point now) {
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+    return wantedTracker_.ObserveServerChat(text, now);
+}
+
+OnlineSnapshot OnlineDataManager::BuildWantedSnapshotLocked(WantedListTracker::Clock::time_point now) const {
+    OnlineSnapshot result = snapshot_;
+    // Reading a snapshot must expire old API data even if no render/update
+    // caller has run RefreshFetchStatus since the last successful poll.
+    result.fetchStatus = ResolveFetchStatusLocked();
+    if (!wantedTracker_.IsUsable(now)) return result;
+    const bool serverLive = wantedTracker_.IsLive(now);
+    const auto apiStatus = result.fetchStatus;
+    result.wantedOverride = true;
+    result.wantedFetchStatus = serverLive ? OnlineFetchStatus::Live
+        : apiStatus == OnlineFetchStatus::Live ? OnlineFetchStatus::Live : OnlineFetchStatus::Stale;
+    auto findRecord = [&](const std::string& name) -> const WantedRecord* {
+        const WantedRecord* match = nullptr;
+        for (const auto& record : wantedTracker_.Records()) {
+            if (!CaseInsensitiveEqual(record.name, name)) continue;
+            if (match) return nullptr;
+            match = &record;
+        }
+        return match;
+    };
+    if (!serverLive && apiStatus == OnlineFetchStatus::Live) {
+        // A previous list may fill missing details only while its name, points
+        // and level still agree with the newer live API. A pardon or new offence
+        // must never retain an old crime count as if it were current.
+        result.wantedPlayers = result.players;
+        for (auto& player : result.wantedPlayers) {
+            const auto* record = findRecord(player.name);
+            if (!record || player.wanted != record->points
+                || (player.wantedLevel && *player.wantedLevel != record->level)) continue;
+            if (!player.wantedLevel) player.wantedLevel = record->level;
+            if (!player.wantedCrimes) player.wantedCrimes = record->crimes;
+        }
+        return result;
+    }
+    // A just-received full server list is authoritative even if the API lags,
+    // fails, or does not yet include one of these players. General API players,
+    // buckets and affiliation authorization retain their original source.
+    result.wantedPlayers.clear();
+    result.wantedPlayers.reserve(wantedTracker_.Records().size());
+    for (const auto& record : wantedTracker_.Records()) {
+        OnlinePlayer player;
+        player.name = record.name;
+        const OnlinePlayer* match = nullptr;
+        bool ambiguous = false;
+        for (const auto& apiPlayer : result.players) {
+            if (!CaseInsensitiveEqual(apiPlayer.name, record.name)) continue;
+            if (match) { ambiguous = true; break; }
+            match = &apiPlayer;
+        }
+        if (match && !ambiguous) player = *match;
+        player.name = record.name;
+        player.wanted = record.points;
+        player.wantedLevel = record.level;
+        player.wantedCrimes = record.crimes;
+        result.wantedPlayers.push_back(std::move(player));
+    }
+    return result;
 }
 
 std::optional<OnlineAffiliation> OnlineDataManager::GetLiveAffiliationFor(const std::string& playerName) const {
@@ -413,6 +485,8 @@ OnlinePlayer OnlineDataManager::NormalizePlayer(const OnlinePlayerInfo& raw) {
     result.hasTeamRank = raw.hasTeamRank;
     result.teamRank = raw.teamRank;
     result.wanted = raw.wanted;
+    result.wantedLevel = raw.wantedLevel;
+    result.wantedCrimes = raw.wantedCrimes;
     // Step 1: Player cannot simultaneously belong to both faction and gang.
     // Faction takes priority if both are present.
     if (raw.hasFaction) {

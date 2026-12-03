@@ -2,6 +2,7 @@
 
 #include "OnlinePlayerInfoService.h"
 #include "RssHttpClient.h"
+#include "WantedListTracker.h"
 
 #include <atomic>
 #include <chrono>
@@ -40,7 +41,9 @@ struct OnlinePlayer {
 
     bool hasTeamRank = false;
     std::string teamRank;
-    int wanted = 0;  // raw wanted level from API (0 = none)
+    int wanted = 0;  // Wantedpunkte from API / server list (0 = none)
+    std::optional<int> wantedLevel;
+    std::optional<int> wantedCrimes;
 };
 
 // ---------------------------------------------------------------------------
@@ -93,6 +96,15 @@ struct OnlineSnapshot {
     // Local-player affiliation (empty if not resolved)
     OnlineAffiliation localAffiliation;
 
+    // A current server list can describe wanted players before the online API
+    // has caught up. These fields never authorize faction/gang membership.
+    bool wantedOverride = false;
+    OnlineFetchStatus wantedFetchStatus = OnlineFetchStatus::Offline;
+    std::vector<OnlinePlayer> wantedPlayers;
+    const std::vector<OnlinePlayer>& WantedPlayers() const { return wantedOverride ? wantedPlayers : players; }
+    bool IsWantedLive() const { return wantedOverride ? wantedFetchStatus == OnlineFetchStatus::Live : IsLive(); }
+    bool IsWantedUsable() const { return wantedOverride ? wantedFetchStatus != OnlineFetchStatus::Offline : IsUsable(); }
+
     bool IsLive() const { return fetchStatus == OnlineFetchStatus::Live; }
     bool IsUsable() const { return fetchStatus != OnlineFetchStatus::Offline; }
 };
@@ -117,6 +129,9 @@ public:
     // Current immutable snapshot
     OnlineSnapshot GetSnapshot() const { return GetSnapshotCopy(); }
     OnlineSnapshot GetSnapshotCopy() const;
+    void SetWantedSession(const std::string& identity);
+    bool ObserveWantedServerChat(const std::string& text,
+        WantedListTracker::Clock::time_point now = WantedListTracker::Clock::now());
     // A small current-name lookup for local command eligibility. Stale or
     // failed fetches never become a new authorization result.
     std::optional<OnlineAffiliation> GetLiveAffiliationFor(const std::string& playerName) const;
@@ -172,8 +187,10 @@ private:
     void PollOnce();
     void ApplyFetchFailure();
     OnlineFetchStatus ResolveFetchStatusLocked() const;
+    OnlineSnapshot BuildWantedSnapshotLocked(WantedListTracker::Clock::time_point now) const;
 
     OnlineSnapshot snapshot_;
+    WantedListTracker wantedTracker_;
     RssHttpClient httpClient_;
     std::atomic<bool> running_{false};
     std::thread workerThread_;

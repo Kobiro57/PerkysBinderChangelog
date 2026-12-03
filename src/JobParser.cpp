@@ -95,6 +95,16 @@ std::vector<JobEvent> JobParser::Parse(const JobChatEvent& event, const JobRegis
         return parsedEvents;
     }
 
+    // The server appends this bonus to the usual salary sentence. Match the
+    // existing job-specific earning rules against the underlying sentence,
+    // while leaving all other job messages untouched.
+    static const std::string happyHourSuffix = " (inkl. Bonus Gefragter Beruf).";
+    std::string salaryPayload = payload;
+    if (salaryPayload.size() >= happyHourSuffix.size()
+        && salaryPayload.compare(salaryPayload.size() - happyHourSuffix.size(), happyHourSuffix.size(), happyHourSuffix) == 0) {
+        salaryPayload.replace(salaryPayload.size() - happyHourSuffix.size(), happyHourSuffix.size(), ".");
+    }
+
     for (const ParserRule& rule : definition->parserRules) {
         const bool isIgnoredRule = (rule.eventType == kEventTypeIgnore);
         const bool isJobMessageRule = (rule.eventType == kEventTypeJobMessage);
@@ -109,7 +119,8 @@ std::vector<JobEvent> JobParser::Parse(const JobChatEvent& event, const JobRegis
         }
 
         std::smatch match;
-        if (!std::regex_match(payload, match, *pattern)) {
+        const std::string& matchPayload = storedType == kEventTypeEarning ? salaryPayload : payload;
+        if (!std::regex_match(matchPayload, match, *pattern)) {
             continue;
         }
 

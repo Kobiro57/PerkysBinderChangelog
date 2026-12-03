@@ -13,6 +13,7 @@ struct JobChatEvent {
     std::string timestampFreeLine;
     std::string jobPrefix;
     bool hasPlayerPrefix = false;
+    int entryType = 0;
     std::time_t arrivalTime;
 
     JobChatEvent()
@@ -43,7 +44,7 @@ public:
     bool IsInitialized() const { return initialized_; }
 
 #ifdef KEYBINDER_TESTING
-    bool DispatchLineForTesting(const char* prefix, const char* text) const;
+    bool DispatchLineForTesting(const char* prefix, const char* text, int entryType = 4) const;
 #endif
 
 private:

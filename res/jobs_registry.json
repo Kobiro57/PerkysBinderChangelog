@@ -1261,6 +1261,94 @@
           "perkValue": "Job-Achievement freigeschaltet"
         }
       ]
+    },
+    {
+      "id": "hafenarbeiter",
+      "name": "Hafenarbeiter",
+      "enabled": true,
+      "icon": "work",
+      "parserRules": [
+        {
+          "pattern": "^Für das erfolgreiche Beenden deiner Tätigkeit erhältst du (\\d+(?:\\.\\d{3})*)\\$ zum nächsten Zahltag\\.$",
+          "eventType": "earning",
+          "captureGroups": {
+            "amount": 1
+          }
+        },
+        {
+          "pattern": "^Du hast deinen Job-Skill auf (\\d+) verbessert\\.$",
+          "eventType": "skill_level_absolute",
+          "captureGroups": {
+            "level": 1
+          }
+        }
+      ],
+      "skillTree": [
+        {
+          "id": "hafenarbeiter_mule_lkw",
+          "name": "Mule-LKW beladen",
+          "maxPoints": 25,
+          "unlockOrder": 1,
+          "perkType": "job_erweiterung",
+          "perkValue": "Mule-LKW beladen"
+        },
+        {
+          "id": "hafenarbeiter_kran_yankee_skin",
+          "name": "Hafenkran bedienen, Yankee-LKW beladen & Hafenarbeiter-Skin",
+          "maxPoints": 100,
+          "unlockOrder": 2,
+          "perkType": "freischaltung",
+          "perkValue": "Hafenkran bedienen, Yankee-LKW beladen & Hafenarbeiter-Skin"
+        },
+        {
+          "id": "hafenarbeiter_hochregal_gefahrgut",
+          "name": "Hochregal-Kisten & Gefahrgut-Container verladen",
+          "maxPoints": 300,
+          "unlockOrder": 3,
+          "perkType": "job_erweiterung",
+          "perkValue": "Hochregal-Kisten & Gefahrgut-Container verladen"
+        },
+        {
+          "id": "hafenarbeiter_lohn_10",
+          "name": "+10% Lohn",
+          "maxPoints": 500,
+          "unlockOrder": 4,
+          "perkType": "lohn_bonus",
+          "perkValue": "10%"
+        },
+        {
+          "id": "hafenarbeiter_business",
+          "name": "Business: San Fierro Port Authority",
+          "maxPoints": 750,
+          "unlockOrder": 5,
+          "perkType": "business",
+          "perkValue": "Business: San Fierro Port Authority"
+        },
+        {
+          "id": "hafenarbeiter_lohn_25",
+          "name": "+25% Lohn",
+          "maxPoints": 1000,
+          "unlockOrder": 6,
+          "perkType": "lohn_bonus",
+          "perkValue": "25%"
+        },
+        {
+          "id": "hafenarbeiter_achievement",
+          "name": "Job-Achievement freigeschaltet",
+          "maxPoints": 1500,
+          "unlockOrder": 7,
+          "perkType": "achievement",
+          "perkValue": "Job-Achievement freigeschaltet"
+        },
+        {
+          "id": "hafenarbeiter_gabelstapler",
+          "name": "Gabelstapler beim Fahrzeughändler kaufbar",
+          "maxPoints": 2000,
+          "unlockOrder": 8,
+          "perkType": "privatfahrzeug",
+          "perkValue": "Forklift"
+        }
+      ]
     }
   ]
 }

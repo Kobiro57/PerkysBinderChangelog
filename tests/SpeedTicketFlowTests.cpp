@@ -11,21 +11,18 @@ using Flow = keybinder::SpeedTicketFlow;
 using Dialog = keybinder::SpeedTicketDialog;
 using Kind = keybinder::SpeedTicketAction::Kind;
 
-Dialog Category() {
-    return {101, 2, "Staat \xC2\xBB Wantedkatalog", "Ordnungswidrigkeit\nVergehen\nVerbrechen"};
-}
-
 Dialog Offence() {
-    return {102, 5, "Wanteds \xC2\xBB Ordnungswidrigkeit",
+    return {102, 5, "Staat \xC2\xBB Wantedkatalog",
         "Tatbestand\tWantedpunkte\nLeichter Versto\xC3\x9F gegen die StVO\t3\n"
-        "Schwerer Versto\xC3\x9F gegen die StVO\t5\nParken innerhalb eines Sperrgebiets\t2\n"
-        "Erregung \xC3\xB6" "ffentlichen \xC3\x84rgernisses\t8\nUmweltverschmutzung\t9\n"
-        "Geschwindigkeits\xC3\xBC" "berschreitung ab 20km/h\t15"};
+        "Schwerer Versto\xC3\x9F gegen die StVO\t6\nParken innerhalb eines Sperrgebiets\t4\n"
+        "Erregung \xC3\xB6" "ffentlichen \xC3\x84rgernisses\t5\nUmweltverschmutzung\t5\n"
+        "Geschwindigkeits\xC3\xBC" "berschreitung ab 20km/h\t8\nAmtsanma\xC3\x9Fung\t20\n"
+        "Beihilfe zur Flucht\t30\nBeleidigung\t10"};
 }
 
 Dialog PlayerInput() {
     return {103, 1, "Wanteds vergeben",
-        "Grund: Geschwindigkeits\xC3\xBC" "berschreitung ab 20km/h\nWantedpunkte: {FF0000}15\n\n"
+        "Grund: Geschwindigkeits\xC3\xBC" "berschreitung ab 20km/h\nWantedpunkte: {FF0000}8\n\n"
         "Bitte Spieler-ID oder Name eingeben:"};
 }
 
@@ -34,11 +31,7 @@ void TestScreenshotLayoutSubmitsExactlyOnceWithoutUserClick() {
     std::string error;
     CHECK(flow.Start("42", 1000, error));
     CHECK(error.empty() && flow.IsActive() && flow.TargetPlayerId() == 42);
-    const auto category = flow.OnDialog(Category(), 1000);
-    CHECK(category.kind == Kind::SelectRow && category.dialogId == 101 && category.row == 0);
-    CHECK(category.input == "Ordnungswidrigkeit");
     CHECK(flow.GetStage() == Flow::Stage::Offence);
-    CHECK(flow.OnDialog(Category(), 1000).kind == Kind::None);
     const auto offence = flow.OnDialog(Offence(), 1000);
     CHECK(offence.kind == Kind::SelectRow && offence.dialogId == 102 && offence.row == 5);
     CHECK(offence.input == "Geschwindigkeits\xC3\xBC" "berschreitung ab 20km/h");
@@ -58,14 +51,9 @@ void TestRowsAreFoundByMeaningRatherThanFixedIndexOrLastRow() {
     Flow flow;
     std::string error;
     CHECK(flow.Start("007", 1000, error));
-    Dialog category{300, 5, "{FFFFFF}STAAT \xC2\xBB WANTEDKATALOG",
-        "Kategorie\nVerbrechen\n{FF0000}Ordnungswidrigkeit\nVergehen"};
-    auto action = flow.OnDialog(category, 1100);
-    CHECK(action.kind == Kind::SelectRow && action.row == 1);
-    CHECK(action.input == "Ordnungswidrigkeit");
-    Dialog offence{301, 4, "{FFAABB}Wanteds \xC2\xBB Ordnungswidrigkeit",
-        "Anderer Tatbestand\t3\nGeschwindigkeits\xC3\x9C" "BERSCHREITUNG ab 20 km / h\t{FF0000}15\nNoch ein Tatbestand\t9"};
-    action = flow.OnDialog(offence, 1200);
+    Dialog offence{301, 4, "{FFAABB}Staat \xC2\xBB Wantedkatalog",
+        "Anderer Tatbestand\t3\nGeschwindigkeits\xC3\x9C" "BERSCHREITUNG ab 20 km / h\t{FF0000}8\nNoch ein Tatbestand\t9"};
+    auto action = flow.OnDialog(offence, 1200);
     CHECK(action.kind == Kind::SelectRow && action.row == 1);
     CHECK(action.input == "Geschwindigkeits\xC3\x9C" "BERSCHREITUNG ab 20 km / h");
     Dialog input = PlayerInput();
@@ -92,7 +80,7 @@ void TestPlayerIdParsingAndBusyRequestsNeverReplaceTheActiveTarget() {
     CHECK(!flow.Start("", 1000, error) && !error.empty() && !flow.IsActive());
     CHECK(flow.Start("7", 1000, error));
     CHECK(!flow.Start("8", 1100, error));
-    CHECK(!error.empty() && flow.TargetPlayerId() == 7 && flow.GetStage() == Flow::Stage::Category);
+    CHECK(!error.empty() && flow.TargetPlayerId() == 7 && flow.GetStage() == Flow::Stage::Offence);
     CHECK(flow.Cancel("Abgebrochen").kind == Kind::Cancelled && !flow.IsActive());
     CHECK(flow.Cancel("Noch einmal").kind == Kind::None);
     CHECK(flow.Start("8", 1200, error) && flow.TargetPlayerId() == 8);
@@ -109,14 +97,15 @@ void TestUnexpectedOrAmbiguousCatalogueNeverSelectsAnUnrelatedOffence() {
         const auto action = flow.OnDialog(category, 1001);
         CHECK(action.kind == Kind::Cancelled && !action.notice.empty() && !flow.IsActive());
     }
-    for (const std::string row : {std::string("Geschwindigkeitsueberschreitung ab 200km/h\t15"),
-            std::string("Geschwindigkeitsueberschreitung ab 20km/h\t150"),
-            std::string("Geschwindigkeitsueberschreitung ab 20km/h\t15\nGeschwindigkeitsueberschreitung ab 20km/h\t15")}) {
+    for (const std::string row : {std::string("Geschwindigkeitsueberschreitung ab 200km/h\t8"),
+            std::string("Geschwindigkeitsueberschreitung ab 20km/h\t80"),
+            std::string("Geschwindigkeitsueberschreitung ab 20km/h\t15"),
+            std::string("Geschwindigkeitsueberschreitung ab 20km/h"),
+            std::string("Geschwindigkeitsueberschreitung ab 20km/h\t8\nGeschwindigkeitsueberschreitung ab 20km/h\t8")}) {
         Flow flow;
         std::string error;
         CHECK(flow.Start("12", 1000, error));
-        CHECK(flow.OnDialog(Category(), 1001).kind == Kind::SelectRow);
-        const auto action = flow.OnDialog({2, 4, "Wanteds \xC2\xBB Ordnungswidrigkeit", row}, 1002);
+        const auto action = flow.OnDialog({2, 4, "Staat \xC2\xBB Wantedkatalog", row}, 1002);
         CHECK(action.kind == Kind::Cancelled && !flow.IsActive());
     }
 }
@@ -126,14 +115,13 @@ void TestFinalInputRequiresTheCorrectReasonPointsAndPrompt() {
         Flow flow;
         std::string error;
         CHECK(flow.Start("12", 1000, error));
-        CHECK(flow.OnDialog(Category(), 1001).kind == Kind::SelectRow);
         CHECK(flow.OnDialog(Offence(), 1002).kind == Kind::SelectRow);
         Dialog input = PlayerInput();
         if (failure == 0) input.style = 3;
         if (failure == 1) input.caption = "Spieler suchen";
-        if (failure == 2) input.text = "Grund: Anderer Verstoß\nWantedpunkte: 15\nBitte Spieler-ID oder Name eingeben:";
-        if (failure == 3) input.text = "Grund: Geschwindigkeitsueberschreitung ab 20km/h\nWantedpunkte: 150\nBitte Spieler-ID oder Name eingeben:";
-        if (failure == 4) input.text = "Grund: Geschwindigkeitsueberschreitung ab 20km/h\nWantedpunkte: 15\nBitte Betrag eingeben:";
+        if (failure == 2) input.text = "Grund: Anderer Verstoß\nWantedpunkte: 8\nBitte Spieler-ID oder Name eingeben:";
+        if (failure == 3) input.text = "Grund: Geschwindigkeitsueberschreitung ab 20km/h\nWantedpunkte: 15\nBitte Spieler-ID oder Name eingeben:";
+        if (failure == 4) input.text = "Grund: Geschwindigkeitsueberschreitung ab 20km/h\nWantedpunkte: 8\nBitte Betrag eingeben:";
         const auto action = flow.OnDialog(input, 1003);
         CHECK(action.kind == Kind::Cancelled && action.input.empty() && !flow.IsActive());
     }
@@ -146,7 +134,7 @@ void TestTimeoutDisconnectCloseAndClockWrapResetTheFlow() {
     CHECK(flow.Update(8999).kind == Kind::None);
     CHECK(flow.Update(9000).kind == Kind::Cancelled && !flow.IsActive());
     CHECK(flow.Start("12", 1000, error));
-    CHECK(flow.OnDialog(Category(), 8999).kind == Kind::SelectRow);
+    CHECK(flow.OnDialog(Offence(), 8999).kind == Kind::SelectRow);
     CHECK(flow.Update(16998).kind == Kind::None);
     CHECK(flow.Update(16999).kind == Kind::Cancelled && !flow.IsActive());
     CHECK(flow.Start("12", 1000, error));

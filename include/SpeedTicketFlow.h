@@ -24,11 +24,11 @@ struct SpeedTicketAction {
     std::string notice;
 };
 
-// Navigates the named catalogue entries and submits the requested player ID
-// exactly once when the offence and final input prompt both match.
+// Selects the exact 20 km/h / 8-point entry in the flat /su catalogue and
+// submits the requested player ID once when the final input prompt matches.
 class SpeedTicketFlow {
 public:
-    enum class Stage { Idle, Category, Offence, PlayerInput };
+    enum class Stage { Idle, Offence, PlayerInput };
     static constexpr unsigned long kStageTimeoutMs = 8000;
 
     static bool ParsePlayerId(const std::string& arguments, int& id);

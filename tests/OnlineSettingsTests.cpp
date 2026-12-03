@@ -651,6 +651,43 @@ bool TestDrugTimerOverlayDefaultsRoundtripAndInvalidCoordinates() {
     return true;
 }
 
+bool TestVoiceSettingsDefaultsRoundtripAndBounds() {
+    SettingsManager settings;
+    ASSERT_TRUE(!settings.Get().voice_enabled && !settings.Get().voice_dispatch_enabled);
+    ASSERT_EQ(settings.Get().voice_ptt_key, 'T');
+    ASSERT_TRUE(settings.Get().voice_ptt_alt && !settings.Get().voice_ptt_ctrl);
+    ASSERT_EQ(settings.Get().voice_dispatch_confirm_key, 'X');
+    ASSERT_EQ(settings.Get().voice_dispatch_timeout_seconds, 10);
+    auto& edit = settings.GetMutable();
+    edit.voice_enabled = true;
+    edit.voice_test_mode = true;
+    edit.voice_ptt_key = VK_F7;
+    edit.voice_mic_id = "mic\\token";
+    edit.voice_speaker_id = "voice\"token";
+    edit.voice_dispatch_enabled = true;
+    edit.voice_dispatch_confirm_key = VK_F8;
+    edit.voice_dispatch_timeout_seconds = 22;
+    edit.voice_overlay_x = 123.0f;
+    edit.voice_overlay_scale = 1.5f;
+    SettingsManager restored;
+    ASSERT_TRUE(restored.LoadFromJson(settings.GetSettingsJson()));
+    ASSERT_TRUE(restored.Get().voice_enabled && restored.Get().voice_test_mode);
+    ASSERT_EQ(restored.Get().voice_ptt_key, VK_F7);
+    ASSERT_EQ(restored.Get().voice_mic_id, edit.voice_mic_id);
+    ASSERT_EQ(restored.Get().voice_speaker_id, edit.voice_speaker_id);
+    ASSERT_TRUE(restored.Get().voice_dispatch_enabled);
+    ASSERT_EQ(restored.Get().voice_dispatch_confirm_key, VK_F8);
+    ASSERT_EQ(restored.Get().voice_dispatch_timeout_seconds, 22);
+    ASSERT_EQ(restored.Get().voice_overlay_x, 123.0f);
+    ASSERT_EQ(restored.Get().voice_overlay_scale, 1.5f);
+    ASSERT_TRUE(restored.LoadFromJson(R"({"voice_tts_volume":999,"voice_confidence":-5,"voice_dispatch_timeout_seconds":999,"voice_overlay_scale":5})"));
+    ASSERT_EQ(restored.Get().voice_tts_volume, 100);
+    ASSERT_EQ(restored.Get().voice_confidence, 0);
+    ASSERT_EQ(restored.Get().voice_dispatch_timeout_seconds, 60);
+    ASSERT_EQ(restored.Get().voice_overlay_scale, 2.0f);
+    return true;
+}
+
 int RunOnlineSettingsTests() {
     std::printf("\n=== Online Settings Tests ===\n");
     RUN_TEST(TestOnlineDefaultsWhenEmpty);
@@ -678,6 +715,7 @@ int RunOnlineSettingsTests() {
     RUN_TEST(TestLegacyRadarSettingsOnlyMigrateDisplaySelections);
     RUN_TEST(TestSeparateRadarPositionsMigrateLegacyValuesAndRespectExplicitPlacements);
     RUN_TEST(TestDrugTimerOverlayDefaultsRoundtripAndInvalidCoordinates);
+    RUN_TEST(TestVoiceSettingsDefaultsRoundtripAndBounds);
     std::printf("Online Settings: %d passed, %d failed\n", g_state.passed, g_state.failed);
     return g_state.failed;
 }

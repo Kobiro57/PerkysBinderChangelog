@@ -491,6 +491,34 @@ inline bool TestSlashCommandOnlyKeybind() {
     return true;
 }
 
+inline bool TestVoiceBindOptInAmbiguityAndPersistence() {
+    KeybindManager manager("test_voice_bind.json");
+    Keybind first;
+    first.name = "Statistik";
+    first.voiceEnabled = true;
+    first.voiceAliases = {"Stats", "Öffne Statistik"};
+    first.actions.emplace_back(ActionType::Command, "/stats");
+    manager.Add(first);
+    ASSERT_TRUE(manager.Validate()); // A voice-only binding needs no physical key.
+    ASSERT_TRUE(manager.FindUniqueVoiceBind("  STATISTIK ") != nullptr);
+    ASSERT_TRUE(manager.FindUniqueVoiceBind("öffne statistik") != nullptr);
+    ASSERT_TRUE(manager.Save());
+    KeybindManager restored("test_voice_bind.json");
+    ASSERT_TRUE(restored.Load());
+    ASSERT_TRUE(restored.Get(0) && *restored.Get(0) == first);
+    Keybind duplicate = first;
+    duplicate.name = "Andere Aktion";
+    duplicate.voiceAliases = {"stats"};
+    restored.Add(duplicate);
+    ASSERT_TRUE(restored.FindUniqueVoiceBind("STATS") == nullptr);
+    restored.GetAll()[1].voiceEnabled = false;
+    ASSERT_TRUE(restored.FindUniqueVoiceBind("stats") != nullptr);
+    restored.GetAll()[0].enabled = false;
+    ASSERT_TRUE(restored.FindUniqueVoiceBind("stats") == nullptr);
+    std::remove("test_voice_bind.json");
+    return true;
+}
+
 inline int RunKeybindTests() {
     printf("\n=== Keybind Model Tests ===\n\n");
     
@@ -510,6 +538,7 @@ inline int RunKeybindTests() {
     RUN_TEST(TestKeybindManagerGetBySlashCommand);
     RUN_TEST(TestSlashCommandSerialization);
     RUN_TEST(TestSlashCommandOnlyKeybind);
+    RUN_TEST(TestVoiceBindOptInAmbiguityAndPersistence);
     
     printf("\n=== Results: %d passed, %d failed ===\n\n", 
            g_results.passed, g_results.failed);

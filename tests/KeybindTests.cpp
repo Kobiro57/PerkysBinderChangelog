@@ -14,6 +14,9 @@ int RunSpraysNavigatorTests();
 int RunSprayCatalogTests();
 int RunSprayAccessTests();
 int RunWaypointTourTests();
+int RunWantedListTrackerTests();
+int RunWantedPresentationTests();
+int RunWantedRefreshTests();
 int RunDrugUseTrackerTests();
 int RunLocalFactionAccessTests();
 int RunNearbyWantedLabelsTests();
@@ -25,6 +28,9 @@ int RunServerStatsParserTests();
 int RunStartupStatsSyncTests();
 int RunStatsDialogRPCAdapterTests();
 int RunSpeedTicketFlowTests();
+int RunVoiceDispatchFlowTests();
+int RunVoiceEngineTests();
+int RunVoiceRadioFilterTests();
 int RunWeaponIconManagerTests();
 int RunWeaponIconSettingsTests();
 int RunNativeHudEditorTests();
@@ -117,6 +123,9 @@ int main(int argc, char** argv) {
         + run_suite("Running StartupStatsSyncTests...", RunStartupStatsSyncTests)
         + run_suite("Running StatsDialogRPCAdapterTests...", RunStatsDialogRPCAdapterTests)
         + run_suite("Running SpeedTicketFlowTests...", RunSpeedTicketFlowTests)
+        + run_suite("Running VoiceDispatchFlowTests...", RunVoiceDispatchFlowTests)
+        + run_suite("Running VoiceEngineTests...", RunVoiceEngineTests)
+        + run_suite("Running VoiceRadioFilterTests...", RunVoiceRadioFilterTests)
         + run_suite("Running WeaponIconManagerTests...", RunWeaponIconManagerTests)
         + run_suite("Running WeaponIconSettingsTests...", RunWeaponIconSettingsTests)
         + run_suite("Running NativeHudEditorTests...", RunNativeHudEditorTests)
@@ -134,6 +143,9 @@ int main(int argc, char** argv) {
         + run_suite("Running SprayCatalogTests...", RunSprayCatalogTests)
         + run_suite("Running SprayAccessTests...", RunSprayAccessTests)
         + run_suite("Running WaypointTourTests...", RunWaypointTourTests)
+        + run_suite("Running WantedListTrackerTests...", RunWantedListTrackerTests)
+        + run_suite("Running WantedPresentationTests...", RunWantedPresentationTests)
+        + run_suite("Running WantedRefreshTests...", RunWantedRefreshTests)
         + run_suite("Running DrugUseTrackerTests...", RunDrugUseTrackerTests)
         + run_suite("Running LocalFactionAccessTests...", RunLocalFactionAccessTests)
         + run_suite("Running NearbyWantedLabelsTests...", RunNearbyWantedLabelsTests)

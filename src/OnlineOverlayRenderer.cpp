@@ -792,15 +792,22 @@ void OnlineOverlayRenderer::RenderSinglePersistentOverlay(const PersistentOverla
     const int rowCount = hasCountRows ? static_cast<int>(data.countRows.size()) : data.playerCount;
     const int visibleRows = hasCountRows ? rowCount : static_cast<int>(data.playerNames.size());
     const bool isRadar = data.kind == PersistentOverlayKind::FriendsRadar || data.kind == PersistentOverlayKind::EnemiesRadar;
+    const bool isWanted = data.kind == PersistentOverlayKind::Wanted;
     const bool boundToViewport = data.kind == PersistentOverlayKind::Location
         || data.kind == PersistentOverlayKind::Transport || data.kind == PersistentOverlayKind::Stamina || data.kind == PersistentOverlayKind::Pedslots
-        || data.kind == PersistentOverlayKind::DrugTimers || isRadar;
+        || data.kind == PersistentOverlayKind::DrugTimers || isRadar || isWanted;
     if (isRadar && rowHeight > 0.0f) {
         const float availableHeight = (std::max)(rowHeight, viewport->Size.y - headerHeight - padding * 2.0f);
         const int maxRowsPerColumn = (std::max)(1, static_cast<int>(availableHeight / rowHeight));
         columns = (std::max)(1, (visibleRows + maxRowsPerColumn - 1) / maxRowsPerColumn);
     }
     float minimumWidth = data.minimumWidth * overlayScale * static_cast<float>(columns);
+    if (isWanted) {
+        for (const auto& row : data.countRows)
+            minimumWidth = (std::max)(minimumWidth,
+                ImGui::CalcTextSize(row.displayText.empty() ? row.label.c_str() : row.displayText.c_str()).x
+                    * textScale + padding * 2.0f + 4.0f * overlayScale);
+    }
     if (isRadar) {
         // Include the automatically resolved faction and ID without clipping
         // long names on normal viewports. Small viewports remain bounded.
@@ -928,9 +935,19 @@ void OnlineOverlayRenderer::RenderSinglePersistentOverlay(const PersistentOverla
             const float availWidth = panelWidth - padding * 2.0f;
             const float nameWidth = (std::max)(40.0f * overlayScale, availWidth - countWidth);
             for (const auto& row : data.countRows) {
-                RenderTruncatedOverlayText(row.label, rowTextColor, nameWidth - 4.0f * overlayScale);
+                ImVec4 color = rowTextColor;
+                if (row.textColorRgb) {
+                    const auto rgb = *row.textColorRgb;
+                    color = ImVec4(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f,
+                        (rgb & 255) / 255.0f, rowTextColor.w);
+                }
+                if (!row.displayText.empty()) {
+                    RenderTruncatedOverlayText(row.displayText, color, availWidth);
+                    continue;
+                }
+                RenderTruncatedOverlayText(row.label, color, nameWidth - 4.0f * overlayScale);
                 ImGui::SameLine(padding + nameWidth);
-                ImGui::PushStyleColor(ImGuiCol_Text, rowTextColor);
+                ImGui::PushStyleColor(ImGuiCol_Text, color);
                 ImGui::Text("%d", row.count);
                 ImGui::PopStyleColor();
             }

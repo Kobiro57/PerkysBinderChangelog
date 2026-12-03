@@ -122,7 +122,7 @@
         %(AdditionalLibraryDirectories)
       </AdditionalLibraryDirectories>
       <AdditionalDependencies>
-        plugin.lib;d3d9.lib;d3dx9.lib;winhttp.lib;xaudio2.lib;
+        plugin.lib;d3d9.lib;d3dx9.lib;winhttp.lib;xaudio2.lib;sapi.lib;ole32.lib;winmm.lib;
         %(AdditionalDependencies)
       </AdditionalDependencies>
       <ModuleDefinitionFile>
@@ -183,7 +183,7 @@
         %(AdditionalLibraryDirectories)
       </AdditionalLibraryDirectories>
       <AdditionalDependencies>
-        plugin_d.lib;d3d9.lib;d3dx9.lib;winhttp.lib;xaudio2.lib;
+        plugin_d.lib;d3d9.lib;d3dx9.lib;winhttp.lib;xaudio2.lib;sapi.lib;ole32.lib;winmm.lib;
         %(AdditionalDependencies)
       </AdditionalDependencies>
       <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
@@ -203,6 +203,10 @@
     <ClCompile Include="src\SpraysNavigator.cpp" />
     <ClCompile Include="src\SprayCatalog.cpp" />
     <ClCompile Include="src\WaypointTour.cpp" />
+    <ClCompile Include="src\WantedListTracker.cpp" />
+    <ClCompile Include="src\WantedRefresh.cpp" />
+    <ClCompile Include="src\VoiceEngine.cpp" />
+    <ClCompile Include="src\VoiceRadioFilter.cpp" />
     <ClCompile Include="src\GpsGameAdapter.cpp" />
     <ClCompile Include="src\ForumBrowser.cpp" />
 
@@ -210,6 +214,8 @@
     <ClCompile Include="src\StartupStatsSync.cpp" />
     <ClCompile Include="src\JobSkillsSync.cpp" />
     <ClCompile Include="src\SpeedTicketFlow.cpp" />
+    <ClCompile Include="src\VoiceDispatchFlow.cpp" />
+    <ClCompile Include="src\VoiceDispatchBridge.cpp" />
     <ClCompile Include="src\SpeedTicketBridge.cpp" />
     <ClCompile Include="src\NearbyWantedLabels.cpp" />
     <ClCompile Include="src\WeaponIconManager.cpp" />
@@ -562,6 +568,15 @@
     <ClInclude Include="include\SpraysNavigator.h" />
     <ClInclude Include="include\SprayCatalog.h" />
     <ClInclude Include="include\WaypointTour.h" />
+    <ClInclude Include="include\WantedListTracker.h" />
+    <ClInclude Include="include\WantedRefresh.h" />
+    <ClInclude Include="include\VoiceEngine.h" />
+    <ClInclude Include="include\VoiceRecognitionPolicy.h" />
+    <ClInclude Include="include\VoiceActionPolicy.h" />
+    <ClInclude Include="include\VoiceRadioFilter.h" />
+    <ClInclude Include="include\VoiceConfirmationLatch.h" />
+    <ClInclude Include="include\VoiceWantedCatalog.h" />
+    <ClInclude Include="include\WantedPresentation.h" />
     <ClInclude Include="include\SprayAccess.h" />
     <ClInclude Include="include\ForumBrowser.h" />
     <ClInclude Include="include\ForumKeyboardInput.h" />

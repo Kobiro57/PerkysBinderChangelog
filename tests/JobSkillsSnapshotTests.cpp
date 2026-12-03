@@ -16,6 +16,7 @@ jobs::JobRegistry::Snapshot Registry() {
         {"strassenreiniger", "Stra\xC3\x9F" "enreiniger"}, {"landwirt", "Landwirt"}, {"bestatter", "Bestatter"},
         {"winterdienst", "Winterdienst"}, {"taxifahrer", "Taxifahrer"}, {"jaeger", "J\xC3\xA4ger"},
         {"busfahrer", "Busfahrer"}, {"kurier", "Kurier"}, {"holzfaeller", "Holzf\xC3\xA4ller"}, {"bauarbeiter", "Bauarbeiter"},
+        {"hafenarbeiter", "Hafenarbeiter"},
     };
     jobs::JobRegistry::Snapshot registry;
     registry.version = 3;
@@ -44,10 +45,11 @@ void TestObservedTableImportsKnownJobsIncludingZeroAndIgnoresUnknownActivities()
     std::string error;
     CHECK(jobs::ParseJobSkillsDialog("Jobs \xC2\xBB Skill\xC3\xBC" "bersicht", Table(registry), registry, true, snapshot, error));
     CHECK(error.empty());
-    CHECK(snapshot.totalRows == 23 && snapshot.unknownRows == 6 && snapshot.points.size() == 17);
+    CHECK(snapshot.totalRows == 24 && snapshot.unknownRows == 6 && snapshot.points.size() == 18);
     CHECK(snapshot.points.at("frachtpilot") == 0);
     CHECK(snapshot.points.at("holzfaeller") == 1500);
     CHECK(snapshot.points.at("bauarbeiter") == 1600);
+    CHECK(snapshot.points.at("hafenarbeiter") == 1700);
     CHECK(snapshot.points.find("trucker") == snapshot.points.end());
     for (std::size_t index = 0; index < registry.jobs.size(); ++index)
         CHECK(snapshot.points.at(registry.jobs[index].id) == static_cast<int>(index) * 100);
@@ -64,7 +66,9 @@ void TestRegistryNamesAndIdsResolveWithoutScreenPositionOrSpellingDependence() {
     CHECK(snapshot.points.at("holzfaeller") == 1234 && snapshot.points.at("bauarbeiter") == 0);
     CHECK(snapshot.points.at("strassenreiniger") == 200 && snapshot.points.at("beachpatrol") == 300 && snapshot.points.at("jaeger") == 400);
     // IDs are supplied by the registry, never hardcoded in the parser.
-    registry.jobs.back().id = "server_building_job";
+    for (auto& job : registry.jobs) {
+        if (job.id == "bauarbeiter") { job.id = "server_building_job"; break; }
+    }
     CHECK(jobs::ParseJobSkillsDialog("Jobs » Skillübersicht", "Tätigkeit\tStufe\nBauarbeiter\t57", registry, true, snapshot, error));
     CHECK(snapshot.points.at("server_building_job") == 57);
     CHECK(snapshot.points.find("bauarbeiter") == snapshot.points.end());

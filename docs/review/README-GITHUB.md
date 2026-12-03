@@ -1,52 +1,74 @@
 # NLBinder – PerkysBinderChangelog
 
-Aktueller Stand: **NLBinder v.0.1.3 by perkys & edited by KOBiRO**.
+Aktueller Stand: **NLBinder v.0.1.4 by perkys & edited by KOBiRO**.
 
-Die Startmeldung und die Versionsanzeige verwenden jetzt Version 0.1.3.
-Die bisherigen Credits bleiben `perkys & edited by KOBiRO`.
+Die Wantedanzeige unterstützt das neue Wantedformat. Die Liste zeigt den
+Namen, die aktuelle SA-MP-Spieler-ID, das Fahndungslevel, die Wantedpunkte und
+die Anzahl der Taten. Eine Beispielzeile lautet:
 
-Mit `/sprays` öffnen bestätigte Nicht-Zivilisten die Spray-Navigation.
-Mitglieder von Fraktionen und Gangs haben Zugriff; Zivilisten sind ausgeschlossen.
-Die zunächst hinterlegten 100 Graffitipunkte lassen sich einzeln entfernen.
-Eigene Punkte können mit einem Namen an der aktuellen Spielerposition ergänzt
-werden. Die bearbeitete Liste wird lokal unter
-`Dokumente\GTA San Andreas User Files\NLBinder\sprays.xml` gespeichert und beim nächsten Start geladen.
-Diese Datei enthält nur die eigenen Navigationspunkte und gehört nicht zum
-öffentlichen Quellcodepaket oder zu GitHub.
+```text
+SchweineBacke (1) - WP-Level: 4 - WPS: 40 - Taten: 3
+```
 
-Die Punkte werden nach ihrer dreidimensionalen Entfernung sortiert; die nächste
-Stelle wird grün hervorgehoben. Je Seite werden bis zu 34 Punkte dargestellt.
-Die Liste wächst bedarfsgerecht auf höchstens zehn Seiten beziehungsweise
-340 Punkte. Beim Auswählen startet die vorhandene rote GPS-Checkpoint-Navigation
-mit der bisherigen Ziel-erreicht-Meldung. Temporäre Spray-Ziele belegen keinen
-der 20 gespeicherten normalen GPS-Plätze.
+Die Spieler-ID stammt weiterhin aus dem aktuellen Spiel und wird nicht mit
+einer API-Account-ID verwechselt. Die neuen Zeilen der serverseitigen
+`/wanteds`-Liste werden ausgewertet. Die API liefert Wantedpunkte (`wanted`) und
+Fahndungslevel (`wantedStars`); die Taten stammen aus der Serverliste. Fehlende
+Detailwerte werden nicht aus der Punktzahl geraten, sondern bis zum Empfang
+als `-` dargestellt. Vorhandene Online-Daten bleiben als Datenquelle erhalten.
 
-Das Dialogfenster ist größer und innerhalb der Bildschirmgröße veränderbar.
-Der Inhaltsbereich mit Eingabe und Punktliste kann separat scrollen.
-Seitenwahl und Schließen bleiben als feste Bedienelemente auch bei kleinerem
-Fenster sichtbar.
+Bei aktiviertem Wantedoverlay und bestätigter Polizeimitgliedschaft kann der
+Binder fehlende Details über `/wanteds` im Hintergrund ergänzen. Zwischen solchen
+Abfragen liegen mindestens 15 Sekunden. Der automatische Befehl wird direkt als
+SA-MP-Befehl an den Server gesendet und erscheint nicht als eigene Chatzeile;
+manuell eingegebene Befehle bleiben wie zuvor sichtbar. Nur die exakt zugeordnete
+eigene Listenantwort wird für höchstens drei Sekunden ausgeblendet; manuell
+geöffnete Wantedlisten bleiben sichtbar. Chat, Dialoge, andere geöffnete Binder-Fenster,
+Synchronisierung und ein laufender Speed-Ablauf werden berücksichtigt, damit
+keine konkurrierende Abfrage gestartet wird. Rollen-, Server- und Sitzungswechsel
+verwerfen offene Abfragen. Wanteddaten gelten 20 Sekunden als frisch und werden
+höchstens 60 Sekunden als begrenzter Cache verwendet; die allgemeine
+Online-Daten- und Berechtigungsprüfung wird dadurch nicht verändert.
 
-`/spraytour` startet eine Tour durch die persönliche Spray-Liste. Nach dem
-Erreichen eines Checkpoints wird der nächste noch nicht besuchte Punkt anhand
-der aktuellen Entfernung als GPS-Ziel gewählt. `/sprayend` beendet die Tour.
-Mit `/claimstour` können ausschließlich Mitglieder der Red County Brotherhood
-die 28 hinterlegten Flaggenpunkte auf dieselbe Weise anfahren; `/claimsend`
-beendet diese Tour. Die Touren steuern die Navigation. Das Entfernen von Sprays
-und die Flaggenaktionen werden weiterhin wie gewohnt im Spiel ausgeführt.
+Die Farbe richtet sich je Spieler nach seinen Wantedpunkten: 0 bis 29 Punkte
+werden grün, 30 bis 39 orange und ab 40 rot dargestellt. Die bisher nicht
+gesondert benannte Spanne 20 bis 29 bleibt damit grün. Das Kopflabel verwendet
+dieselbe Farbe und die kurze Form `[GESUCHT - 40]`.
+Die vorhandenen Grenzen für die Sichtbarkeit bleiben erhalten: Das zusätzliche
+Label folgt dem tatsächlich gezeichneten nativen Spielernamen, auch in Fahrzeugen.
+Es hebt keine serverseitige Ausblendung auf. Die Polizeiberechtigung bleibt bestehen.
 
-Die automatische Polizeifunk-Ortung bleibt entfernt. Wanted-Overlay,
-Gesucht-Labels, aktuelle Spieler-IDs, `/speed`, Quick Map und die übrigen
-Binder-Funktionen bleiben erhalten.
+`/speed` verwendet den neuen flachen `/su`-Katalog. Der Geschwindigkeitsverstoß
+ab 20 km/h steht im gezeigten Katalog an sechster Stelle, also Auswahlindex 5,
+und hat jetzt 8 Wantedpunkte. Der Binder wählt den geprüften Eintrag direkt aus,
+überspringt den entfallenen Kategorie-Dialog und sendet im passenden Folgedialog
+die angegebene Spieler-ID automatisch ab. Der genaue Tatbestand und die
+Zieleingabe werden weiterhin geprüft; ein fremder Dialog wird nicht bestätigt.
 
-- [Fertige ASI und Dokumentation](https://github.com/Kobiro57/PerkysBinderChangelog/releases/tag/v0.1.3)
-- [NLBinder.asi](../../dist/NLBinder-0.1.3/NLBinder.asi)
-- [Bedienung](../../docs/NLBinder-0.1.3-DE.md)
-- [Spray-Navigation](../../src/SpraysNavigator.cpp), [Punktverwaltung](../../src/SprayCatalog.cpp), [Standardpunkte](../../include/SpraySpots.h)
-- [Navigationstouren](../../src/WaypointTour.cpp), [Spray-Berechtigung](../../include/SprayAccess.h)
+Startmeldung und Menüanzeige verwenden Version 0.1.4 mit unveränderten Credits.
+Der Job Hafenarbeiter ist jetzt im Job-Feed enthalten. Nachrichten, die mit
+`Hafenarbeiter:` beginnen und den üblichen Zahltag-Lohn nennen, werden dem
+Hafenarbeiter-Einkommen zugeordnet. Der vorhandene Jobskill aus `/jobskills`
+wird ebenfalls unter diesem Job geführt, auch beim Start-Sync. Der Skill-Tree
+enthält die Stufen 25, 100, 300, 500, 750, 1000, 1500 und 2000 Punkte.
+Die übrigen Funktionen aus v0.1.3, einschließlich bearbeitbarer Spraypunkte,
+Spray-/Flaggentouren, GPS und Quick Forum, bleiben erhalten. Die entfernte
+automatische Polizeifunk-Ortung bleibt entfernt.
+
+- [Fertige ASI und Dokumentation](https://github.com/Kobiro57/PerkysBinderChangelog/releases/tag/v0.1.4)
+- [NLBinder.asi](../../dist/NLBinder-0.1.4/NLBinder.asi)
+- [Bedienung](../../docs/NLBinder-0.1.4-DE.md)
+- [Wanted-Daten](../../include/WantedListTracker.h)
+- [Wanteddarstellung](../../include/WantedPresentation.h)
+- [Speed-Ablauf](../../src/SpeedTicketFlow.cpp)
 - [Gesamt-Changelog](../../docs/review/CHANGELOG-DE.md), [TXT](../../docs/CHANGELOG-GESAMT.txt)
-- [Kurzer Changelog](../../docs/FORUM-CHANGELOG-v0.1.3.txt)
-- [Forum-Installation und Speicherorte](../../docs/FORUM-INSTALLATION-DE.md), [Dateiliste](../../docs/FORUM-DATEILISTE.txt)
-- [Eigener Installationsquellcode](../../dist/NLBinder-0.1.3/FORUM-INSTALLATION-QUELLCODE/README.md)
-- [Prüfumfang](../../docs/review/r30-PRUEFUNG-DE.md), [Ergebnisse](../../docs/review/r30-validation.json)
-- [Änderungen seit r29](https://github.com/Kobiro57/PerkysBinderChangelog/compare/v0.1.2-r29...v0.1.3)
+- [Forumtext](../../docs/FORUM-CHANGELOG-v0.1.4.txt)
+- [Forum-Installation und Speicherorte](../../docs/FORUM-INSTALLATION-DE.md)
+- [Dateiliste](../../docs/FORUM-DATEILISTE.txt)
+- [Eigener Forum-/Installationsquellcode](../../dist/NLBinder-0.1.4/FORUM-INSTALLATION-QUELLCODE/README.md)
+- [Prüfumfang](../../docs/review/r31-PRUEFUNG-DE.md), [Ergebnisse](../../docs/review/r31-validation.json)
+- [Änderungen seit v0.1.3](https://github.com/Kobiro57/PerkysBinderChangelog/compare/v0.1.3...v0.1.4)
 - [Originalvergleich](../../docs/review/DATEIVERGLEICH.md)
+
+Der vollständige aktuelle Quellstand und die Changelogs liegen auch im
+Desktop-Ordner NLBinder-v0.1.4. Frühere Exporte und Veröffentlichungen bleiben erhalten.

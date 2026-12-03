@@ -20,6 +20,7 @@
 #include "../include/DeathMessageRPCAdapter.h"
 #include "../include/KillMessageTest.h"
 #include "../include/LocationNames.h"
+#include "../include/FactionAccess.h"
 
 #include "../include/RakHook/include/RakHook/rakhook.hpp"
 #include "../include/RakHook/include/RakNet/PacketEnumerations.h"
@@ -642,6 +643,19 @@ void __fastcall HookedCInputProcessInput(sampapi::v03dl::CInput* input, void*) {
         // without CInput::Send. Never enter any of those routes for an answer.
         return;
     }
+    if (g_activeBridge && input) {
+#ifdef KEYBINDER_TESTING
+        g_activeBridge->ObserveWantedCommand(input->m_szInput);
+#else
+        if (input->m_pEditbox) {
+            // Observe the actual submission even when another mod registered
+            // /wanteds locally and native Send/default dispatch is bypassed.
+            using GetTextA = const char*(__thiscall*)(CDXUTEditBox*);
+            const char* submitted = reinterpret_cast<GetTextA>(sampapi::GetBase() + 0x850D0)(input->m_pEditbox);
+            if (submitted) g_activeBridge->ObserveWantedCommand(submitted);
+        }
+#endif
+    }
     if (g_processInputHook) g_processInputHook->thiscall<void>(input);
 }
 
@@ -652,6 +666,7 @@ void __fastcall HookedCInputSend(sampapi::v03dl::CInput* pThis, void* /*edx*/, c
         return;
     }
     if (!g_bypassSendHook && g_activeBridge != nullptr && szString != nullptr && szString[0] == '/') {
+        g_activeBridge->ObserveWantedCommand(szString);
         if (g_activeBridge->InterceptSlashCommand(szString)) {
             return;
         }
@@ -817,6 +832,13 @@ void SAMPBridge::Shutdown() {
     captureSpeedDialogs_.store(false, std::memory_order_release);
     speedTicketFlow_.Reset();
     pendingSpeedDialogs_.clear();
+    voiceDispatchFlow_.Reset();
+    ClearVoiceDispatchDialogs();
+    {
+        std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+        wantedRefresh_.Reset();
+        wantedRefreshEnabled_ = false;
+    }
 
     Log("Shutting down SAMPBridge");
     SetAutoEngineStart(false);
@@ -904,6 +926,7 @@ bool SAMPBridge::SendCommand(const std::string& cmd) const {
     }
 
     const std::string encodedText = ConvertUtf8ToGameEncoding(normalized);
+    if (!sendingAutomaticWantedRefresh_.load(std::memory_order_acquire)) ObserveWantedCommand(normalized);
     ObserveStatsCommand(normalized);
     g_bypassSendHook = true;
     SendInputHook(input, encodedText.c_str());
@@ -1105,7 +1128,9 @@ void SAMPBridge::Update() {
     UpdateCombatChat(now);
     UpdateStartupStats(now);
     UpdateSpeedTicketFlow(now);
+    UpdateVoiceDispatchFlow(now);
     UpdateStartupJobSkills(now);
+    UpdateWantedRefresh(now);
 
     if (!HasCommandRouting()) {
         RegisterPendingCommands();
@@ -1552,6 +1577,7 @@ void __cdecl SAMPBridge::DispatchDirectCommand15(const char* params) {
 }
 
 void __cdecl SAMPBridge::DefaultCommandInterceptor(const char* text) {
+    if (!g_bypassSendHook && g_activeBridge != nullptr && text) g_activeBridge->ObserveWantedCommand(text);
     if (g_activeBridge != nullptr) {
         g_activeBridge->Log("DefaultCommandInterceptor called with text: '" + std::string(text) + "'");
     }
@@ -1665,6 +1691,9 @@ void SAMPBridge::InitializeJobTracker() {
     }
 
     jobChatAdapter_->SetCallback([this](const jobs::JobChatEvent& event) {
+        if (event.entryType == sampapi::v03dl::CChat::ENTRY_TYPE_INFO
+            && !event.hasPlayerPrefix && !g_emittingBinderLocalMessage && incomingServerChatCallback_)
+            incomingServerChatCallback_(event.normalizedLine);
         if (!event.hasPlayerPrefix) ObserveServerEngineStartMessage(event.normalizedLine);
         if (!event.hasPlayerPrefix && !g_emittingBinderLocalMessage) QueueCombatChat(event.normalizedLine);
         NotifyIncomingChat(event.normalizedLine);
@@ -1685,7 +1714,8 @@ void SAMPBridge::InitializeJobTracker() {
         }
     });
     jobChatAdapter_->SetVisibilityFilter([this](const jobs::JobChatEvent& event) {
-        return ShouldDisplayStartupStatsChat(event);
+        const bool wantedVisible = ShouldDisplayWantedChat(event);
+        return ShouldDisplayStartupStatsChat(event) && wantedVisible;
     });
 
     if (!jobChatAdapter_->Initialize()) {
@@ -2854,8 +2884,8 @@ bool SAMPBridge::ApplyLocalSyncVitalsForTesting(float& health, float& armour, un
                                                unsigned short vehicle, const void* pedIdentity) const {
     return ApplyLocalSyncVitals(health, armour, mode, vehicle, pedIdentity);
 }
-bool SAMPBridge::ProcessIncomingChatLineForTesting(const char* prefix, const char* text) {
-    return jobChatAdapter_ ? jobChatAdapter_->DispatchLineForTesting(prefix, text) : true;
+bool SAMPBridge::ProcessIncomingChatLineForTesting(const char* prefix, const char* text, int entryType) {
+    return jobChatAdapter_ ? jobChatAdapter_->DispatchLineForTesting(prefix, text, entryType) : true;
 }
 #endif
 
@@ -3415,6 +3445,112 @@ void SAMPBridge::SetIncomingChatCallback(IncomingChatCallback callback) {
     incomingChatCallback_ = std::move(callback);
 }
 
+void SAMPBridge::SetIncomingServerChatCallback(IncomingChatCallback callback) {
+    incomingServerChatCallback_ = std::move(callback);
+}
+
+void SAMPBridge::SetWantedRefreshEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+    wantedRefreshEnabled_ = enabled;
+    if (!enabled) wantedRefresh_.CancelRequest();
+}
+
+void SAMPBridge::SetWantedDetailsNeededProvider(std::function<bool()> provider) {
+    std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+    wantedDetailsNeededProvider_ = std::move(provider);
+}
+
+std::string SAMPBridge::WantedRefreshSession() const {
+    const auto* network = GetNetGame();
+    if (!initialized_ || !network
+        || network->m_nGameState != sampapi::v03dl::CNetGame::GAME_MODE_CONNECTED) return {};
+    const auto name = GetLocalPlayerName();
+    if (name.empty()) return {};
+    return std::string(network->m_szHostAddress, strnlen(network->m_szHostAddress, 257))
+        + ":" + std::to_string(network->m_nPort) + "/" + name;
+}
+
+void SAMPBridge::ObserveWantedCommand(const std::string& command) const {
+    if (ExtractCommandName(command.c_str()) != "wanteds") return;
+    const auto session = WantedRefreshSession();
+    const auto now = RuntimeTickCount();
+    std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+    keybinder::WantedRefreshContext context;
+    context.session = session;
+    context.connected = !session.empty();
+    // Establish the current identity before recording a manual refresh, even
+    // when it is entered before the first normal bridge update of the session.
+    wantedRefresh_.Update(context, now);
+    wantedRefresh_.ObserveManualCommand(command, now);
+}
+
+bool SAMPBridge::ShouldDisplayWantedChat(const jobs::JobChatEvent& event) {
+    // The automatic refresh uses the same native command submission as a manual
+    // /wanteds. Hide only its own local echo while the submission is in flight.
+    if (sendingAutomaticWantedRefresh_.load(std::memory_order_acquire)
+        && event.normalizedLine.find("/wanteds") != std::string::npos) {
+        return false;
+    }
+    const bool trusted = event.entryType == sampapi::v03dl::CChat::ENTRY_TYPE_INFO
+        && !event.hasPlayerPrefix && !g_emittingBinderLocalMessage;
+    keybinder::WantedRefreshContext context;
+    context.session = WantedRefreshSession();
+    context.connected = !context.session.empty();
+    const auto* player = GetLocalPlayer();
+    context.localActive = player && player->m_bIsActive && !player->m_bIsWasted && !player->m_bDoesSpectating;
+    context.policeAllowed = context.connected && keybinder::IsPoliceMember(GetLocalFaction());
+    // Revalidate identity/permissions on the incoming line as well as Update:
+    // a disconnect or role change can precede the next regular update frame.
+    context.busy = true;
+    const auto now = RuntimeTickCount();
+    std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+    context.enabled = wantedRefreshEnabled_;
+    wantedRefresh_.Update(context, now); // detailsNeeded=false: this can never issue a request.
+    return wantedRefresh_.ShouldDisplay(event.normalizedLine, trusted, now);
+}
+
+void SAMPBridge::UpdateWantedRefresh(unsigned long now) {
+    keybinder::WantedRefreshContext context;
+    context.session = WantedRefreshSession();
+    context.connected = !context.session.empty();
+    const auto* player = GetLocalPlayer();
+    context.localActive = player && player->m_bIsActive && !player->m_bIsWasted && !player->m_bDoesSpectating;
+    context.policeAllowed = context.connected && keybinder::IsPoliceMember(GetLocalFaction());
+    context.busy = GetInput() == nullptr || manualInputOwner_ != nullptr || IsChatOpen()
+        || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive() || manualStateSyncPending_
+        || (startupStatsRequested_ && !startupStatsComplete_ && !startupStatsFailed_)
+        || (startupJobSkillsRequested_ && !startupJobSkillsComplete_ && !startupJobSkillsFailed_);
+    if (engineInputBlocked_) {
+        try { context.busy = context.busy || engineInputBlocked_(); }
+        catch (...) { context.busy = true; }
+    }
+    std::function<bool()> detailsNeeded;
+    {
+        std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+        context.enabled = wantedRefreshEnabled_;
+        detailsNeeded = wantedDetailsNeededProvider_;
+    }
+    if (context.enabled && context.policeAllowed && context.localActive && !context.busy && detailsNeeded) {
+        try { context.detailsNeeded = detailsNeeded(); }
+        catch (...) { context.detailsNeeded = false; }
+    }
+    bool request = false;
+    {
+        std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+        request = wantedRefresh_.Update(context, now);
+    }
+    if (!request) return;
+    struct AutomaticRequestGuard {
+        std::atomic<bool>& sending;
+        explicit AutomaticRequestGuard(std::atomic<bool>& value) : sending(value) { sending.store(true, std::memory_order_release); }
+        ~AutomaticRequestGuard() { sending.store(false, std::memory_order_release); }
+    } automatic(sendingAutomaticWantedRefresh_);
+    if (!SendCommand("/wanteds")) {
+        std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
+        wantedRefresh_.CancelRequest();
+    }
+}
+
 void SAMPBridge::NotifyIncomingChat(const std::string& text) {
     CaptureStartupStatsLine(text);
     // A requested full refresh imports absolute totals rather than fabricating
@@ -3424,3 +3560,14 @@ void SAMPBridge::NotifyIncomingChat(const std::string& text) {
         incomingChatCallback_(text);
     }
 }
+
+#ifdef KEYBINDER_TESTING
+bool SAMPBridge::ShouldDisplayWantedChatForTesting(const char* text) {
+    jobs::JobChatEvent event;
+    event.rawLine = text != nullptr ? text : "";
+    event.timestampFreeLine = event.rawLine;
+    event.normalizedLine = event.rawLine;
+    event.entryType = sampapi::v03dl::CChat::ENTRY_TYPE_INFO;
+    return ShouldDisplayWantedChat(event);
+}
+#endif

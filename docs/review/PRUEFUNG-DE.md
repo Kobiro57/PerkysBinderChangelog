@@ -1,6 +1,10 @@
 # Hinweise zur Prüfung durch die Projektleitung
 
-## Aktueller Stand v0.1.3 – 17. November 2026
+## Aktueller Stand v0.1.4 – 18. November 2026
+
+Neues Wantedsystem und Speed-Katalog: [Prüfumfang](r31-PRUEFUNG-DE.md), [Ergebnisse](r31-validation.json).
+
+## Vorheriger Stand v0.1.3 – 17. November 2026
 
 Bearbeitbare Spray-Liste, Navigationstouren und neue Versionsanzeige: [Prüfumfang](r30-PRUEFUNG-DE.md), [Ergebnisse](r30-validation.json).
 

@@ -13,7 +13,7 @@ int RunJobSkillsImportTests() {
         jobs::JobDefinition first; first.id = "wood"; first.name = "Holzfaeller"; first.enabled = true;
         jobs::JobDefinition second; second.id = "build"; second.name = "Bauarbeiter"; second.enabled = true;
         snapshot.jobs = {first, second};
-        for (int index = 0; index < 15; ++index) {
+        for (int index = 0; index < 16; ++index) {
             jobs::JobDefinition filler;
             filler.id = "other" + std::to_string(index);
             filler.name = "Other " + std::to_string(index);

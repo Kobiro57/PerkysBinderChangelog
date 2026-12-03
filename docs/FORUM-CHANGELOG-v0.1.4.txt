@@ -1,0 +1,8 @@
+NLBinder v.0.1.4 by perkys & edited by KOBiRO – Kurz-Changelog
+- Wantedoverlay an das neue System angepasst: Name, aktuelle Spieler-ID, WP-Level, Wantedpunkte und Taten.
+- Fehlende Taten werden bei aktivem Overlay im Hintergrund ergänzt; der automatische Befehl erscheint nicht im Chat, manuelle /wanteds-Listen bleiben sichtbar.
+- Spielerabhängige Farben: bis 29 Wantedpunkte grün, 30–39 orange, ab 40 rot.
+- Kopflabel auf [GESUCHT - Wantedpunkte] mit denselben Farben angepasst; native Sichtbarkeit bleibt maßgeblich.
+- /speed an den flachen /su-Katalog angepasst: Geschwindigkeitsüberschreitung ab 20 km/h mit 8 Wantedpunkten direkt auswählen und Spieler-ID automatisch absenden.
+- Hafenarbeiter im Job-Feed ergänzt; Lohnmeldungen mit `Hafenarbeiter:` werden als Einkommen übernommen. Skill-Tree mit Mule-LKW, Hafenkran/Yankee-LKW/Skin, Hochregal/Gefahrgut, Lohnboni, Business, Achievement und Gabelstapler.
+- Startmeldung und Menüversion auf 0.1.4 aktualisiert; bestehende Funktionen und Credits beibehalten.

@@ -776,6 +776,173 @@ bool TestJobChatAdapterLifecycleHooksAreWired() {
     return true;
 }
 
+bool TestWantedRefreshHidesOnlyItsOwnTrustedResponseAndKeepsManualListsVisible() {
+    CombatSoundContext context;
+    SAMPBridge bridge;
+    std::vector<std::string> trusted, all;
+    bool localVisible = false, echoVisible = true;
+    auto hooks = context.BuildCombatHooks();
+    hooks.getLocalPlayerName = []() { return std::string("PoliceOfficer"); };
+    hooks.isStartupStatsReady = []() { return false; };
+    hooks.isStartupJobSkillsReady = []() { return false; };
+    hooks.addMessage = [&](sampapi::v03dl::CChat*, unsigned long, const char* text) {
+        localVisible = bridge.ProcessIncomingChatLineForTesting(nullptr, text);
+    };
+    hooks.sendInput = [&](sampapi::v03dl::CInput*, const char* text) {
+        context.serverMessages.push_back(text != nullptr ? text : "");
+        echoVisible = bridge.ShouldDisplayWantedChatForTesting(text);
+    };
+    SAMPBridge::SetTestingHooks(hooks);
+    bridge.SetLocalFactionProvider([]() { return std::string("SAPD"); });
+    bridge.SetIncomingChatCallback([&](const auto& text) { all.push_back(text); });
+    bridge.SetIncomingServerChatCallback([&](const auto& text) { trusted.push_back(text); });
+    bridge.SetWantedDetailsNeededProvider([]() { return true; });
+    bridge.SetWantedRefreshEnabled(true);
+    ASSERT_TRUE(bridge.Initialize());
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages, std::vector<std::string>{"/wanteds"});
+    ASSERT_TRUE(!echoVisible); // The automatic command reaches the server but its echo stays hidden.
+    const char* header = "** Wantedliste **";
+    const char* row = "SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)";
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, header, 8)); // Local debug entry.
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, row, 8));
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, header, 2)); // Unprefixed player chat.
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, row, 2));
+    ASSERT_TRUE(trusted.empty());
+    ASSERT_TRUE(!bridge.ProcessIncomingChatLineForTesting(nullptr, header));
+    ASSERT_EQ(trusted.size(), std::size_t(1));
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting("Player", row));
+    ASSERT_EQ(trusted.size(), std::size_t(1));
+    ASSERT_TRUE(bridge.SendLocalMessage(header));
+    ASSERT_TRUE(localVisible);
+    ASSERT_EQ(trusted.size(), std::size_t(1));
+    ASSERT_TRUE(!bridge.ProcessIncomingChatLineForTesting(nullptr, row));
+    ASSERT_EQ(trusted.back(), std::string(row));
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, "INFO: Andere Servermeldung."));
+    ASSERT_EQ(all.size(), std::size_t(9)); // Hidden rows still feed the ordinary pipeline.
+    strcpy_s(context.input->m_szInput, "/wanteds");
+    SAMPBridge::ProcessNativeChatInputForTesting(context.input);
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, header));
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, row));
+    SAMPBridge::DefaultCommandInterceptor("/wanteds"); // A manually entered server command.
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, header));
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, row));
+    context.tick += 14999;
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(1));
+    ++context.tick;
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(2));
+    ASSERT_TRUE(!bridge.ProcessIncomingChatLineForTesting(nullptr, header));
+    ASSERT_TRUE(bridge.SendCommand("/wanteds")); // Explicit bind/plugin command also stays visible.
+    ASSERT_TRUE(echoVisible);
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, row));
+    bridge.SetWantedRefreshEnabled(false);
+    context.tick += 60000;
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(3)); // Only the explicit manual command adds another line.
+    bridge.Shutdown();
+    SAMPBridge::ResetTestingHooks();
+    return true;
+}
+
+bool TestWantedRefreshRespectsRolesInputAndSessionBoundaries() {
+    CombatSoundContext context;
+    auto hooks = context.BuildCombatHooks();
+    std::string name = "Officer", faction = "Zivilist";
+    bool busy = false, needed = true;
+    hooks.getLocalPlayerName = [&]() { return name; };
+    hooks.isStartupStatsReady = []() { return false; };
+    hooks.isStartupJobSkillsReady = []() { return false; };
+    SAMPBridge::SetTestingHooks(hooks);
+    SAMPBridge bridge;
+    bridge.SetLocalFactionProvider([&]() { return faction; });
+    bridge.SetEngineInputBlockedCallback([&]() { return busy; });
+    bridge.SetWantedDetailsNeededProvider([&]() { return needed; });
+    bridge.SetWantedRefreshEnabled(true);
+    ASSERT_TRUE(bridge.Initialize());
+    bridge.Update();
+    if (!context.serverMessages.empty()) {
+        g_state.error = "Unexpected initial command while the player is a civilian";
+        return false;
+    }
+    ASSERT_TRUE(context.serverMessages.empty());
+    faction = "LSPD";
+    for (int guard = 0; guard < 7; ++guard) {
+        context.input->m_bEnabled = guard == 0;
+        context.dialog->m_bIsActive = guard == 1;
+        context.game->m_nCursorMode = guard == 2 ? sampapi::v03dl::CURSOR_LOCKCAMANDCONTROL : 0;
+        busy = guard == 3;
+        context.localPlayer->m_bIsWasted = guard == 4;
+        context.localPlayer->m_bDoesSpectating = guard == 5;
+        needed = guard != 6;
+        ++context.tick;
+        bridge.Update();
+        if (!context.serverMessages.empty()) {
+            g_state.error = "Unexpected guarded command " + std::to_string(guard);
+            return false;
+        }
+        ASSERT_TRUE(context.serverMessages.empty());
+    }
+    needed = true;
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages, std::vector<std::string>{"/wanteds"});
+    faction = "Army";
+    // Incoming response can arrive between a permission change and Update.
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, "** Wantedliste **"));
+    faction = "SAPD";
+    name = "NewOfficer";
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(2));
+    name = "ChangedBeforeNextUpdate";
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, "** Wantedliste **"));
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(3));
+    context.localPlayer->m_bIsWasted = true;
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, "** Wantedliste **"));
+    context.localPlayer->m_bIsWasted = false;
+    context.tick += keybinder::WantedRefresh::kIntervalMs;
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages.size(), std::size_t(4));
+    context.connectedObjectAvailable = false;
+    ASSERT_TRUE(bridge.ProcessIncomingChatLineForTesting(nullptr, "** Wantedliste **"));
+    bridge.Shutdown();
+    SAMPBridge::ResetTestingHooks();
+    return true;
+}
+
+bool TestWantedRefreshWaitsForVoiceDispatch() {
+    CombatSoundContext context;
+    auto hooks = context.BuildCombatHooks();
+    hooks.getLocalPlayerName = [] { return std::string("Officer"); };
+    hooks.getPlayerName = [](int id) { return id == 7 ? std::string("Lesch") : std::string(); };
+    hooks.isStartupStatsReady = [] { return false; };
+    hooks.isStartupJobSkillsReady = [] { return false; };
+    SAMPBridge::SetTestingHooks(hooks);
+    SAMPBridge bridge;
+    bool needed = false;
+    bridge.SetLocalFactionProvider([] { return std::string("SAPD"); });
+    bridge.SetVoiceDispatchAccessProvider([] { return true; });
+    bridge.SetWantedDetailsNeededProvider([&] { return needed; });
+    bridge.SetWantedRefreshEnabled(true);
+    ASSERT_TRUE(bridge.Initialize());
+    bridge.Update();
+    std::string error;
+    ASSERT_TRUE(bridge.RequestVoiceDispatch("Wanted Lesch Raub", "Lesch", "Raub", true, 10000, error));
+    needed = true;
+    bridge.Update();
+    ASSERT_TRUE(context.serverMessages.empty()); // No /wanteds during the confirmation countdown.
+    ASSERT_TRUE(bridge.ConfirmVoiceDispatch());
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages, std::vector<std::string>{"/su"}); // Nor before the catalogue arrives.
+    bridge.CancelVoiceDispatch();
+    bridge.Update();
+    ASSERT_EQ(context.serverMessages, (std::vector<std::string>{"/su", "/wanteds"}));
+    bridge.Shutdown();
+    SAMPBridge::ResetTestingHooks();
+    return true;
+}
+
 bool TestDetectiveMessagesAndCheckpointsDoNotSendAutomaticRadio() {
     for (const std::string faction : {"SAPD", "LSPD"}) {
         CombatSoundContext context;
@@ -2537,6 +2704,9 @@ int RunSAMPBridgeTests() {
     RUN_TEST(TestQueuedLocalMessageWaitsForChatReady);
     RUN_TEST(TestFallbackInterceptorIgnoresPlainChatText);
     RUN_TEST(TestJobChatAdapterLifecycleHooksAreWired);
+    RUN_TEST(TestWantedRefreshHidesOnlyItsOwnTrustedResponseAndKeepsManualListsVisible);
+    RUN_TEST(TestWantedRefreshRespectsRolesInputAndSessionBoundaries);
+    RUN_TEST(TestWantedRefreshWaitsForVoiceDispatch);
     RUN_TEST(TestDetectiveMessagesAndCheckpointsDoNotSendAutomaticRadio);
     RUN_TEST(TestTrackedIncomeShowsLocalKeybinderMessage);
     RUN_TEST(TestDamageLogAhkBlueprintReportsDirectServerLossWithoutRpc);

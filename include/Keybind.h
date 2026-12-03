@@ -14,6 +14,9 @@ struct Keybind {
     std::string category;
     bool enabled;
     bool passthrough;
+    // Voice is opt-in. Existing profiles must never activate it implicitly.
+    bool voiceEnabled;
+    std::vector<std::string> voiceAliases;
     std::string slashCommand;
     std::vector<Action> actions;
 
@@ -24,6 +27,8 @@ struct Keybind {
         , category("Default")
         , enabled(true)
         , passthrough(false)
+        , voiceEnabled(false)
+        , voiceAliases()
         , slashCommand("")
         , actions()
     {}
@@ -36,6 +41,8 @@ struct Keybind {
         , category(std::move(cat))
         , enabled(en)
         , passthrough(pt)
+        , voiceEnabled(false)
+        , voiceAliases()
         , slashCommand("")
         , actions(std::move(acts))
     {}
@@ -55,6 +62,8 @@ struct Keybind {
             && category == other.category
             && enabled == other.enabled
             && passthrough == other.passthrough
+            && voiceEnabled == other.voiceEnabled
+            && voiceAliases == other.voiceAliases
             && slashCommand == other.slashCommand
             && actions == other.actions;
     }

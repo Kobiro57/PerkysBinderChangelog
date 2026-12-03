@@ -1,4 +1,5 @@
 #include "../include/OnlineOverlayController.h"
+#include "../include/WantedPresentation.h"
 #ifndef KEYBINDER_TESTING
 #include "CWorld.h"
 #include "CPlayerInfo.h"
@@ -528,7 +529,7 @@ void OnlineOverlayController::UpdateWantedOverlay() {
     }
 
     const OnlineSnapshot snapshot = dataManager_->GetSnapshot();
-    if (!snapshot.IsUsable() && snapshot.totalPlayers == 0) {
+    if (!snapshot.IsWantedUsable()) {
         wantedOverlay_.visible = false;
         return;
     }
@@ -549,13 +550,14 @@ void OnlineOverlayController::UpdateWantedOverlay() {
     struct WantedEntry {
         std::string name;
         int wanted = 0;
+        std::optional<int> level, crimes;
     };
     std::vector<WantedEntry> entries;
-    for (const auto& player : snapshot.players) {
+    for (const auto& player : snapshot.WantedPlayers()) {
         const int w = player.wanted;
-        if (w < minWanted) continue;
+        if (w <= 0 || w < minWanted) continue;
         if (maxWanted > 0 && w > maxWanted) continue;
-        entries.push_back({player.name, w});
+        entries.push_back({player.name, w, player.wantedLevel, player.wantedCrimes});
     }
 
     if (entries.empty()) {
@@ -573,13 +575,18 @@ void OnlineOverlayController::UpdateWantedOverlay() {
     rows.reserve(entries.size());
     for (const auto& e : entries) {
         std::string label = e.name;
+        std::optional<int> playerId;
         const auto found = gamePlayerIndices_.find(NormalizeMarkerName(e.name));
         if (gameState_.connected && found != gamePlayerIndices_.end()
             && found->second < gameState_.players.size()) {
             const int id = gameState_.players[found->second].id;
-            if (id >= 0 && id < 1004) label += " (" + std::to_string(id) + ")";
+            if (id >= 0 && id < 1004) {
+                playerId = id;
+                label += " (" + std::to_string(id) + ")";
+            }
         }
-        rows.push_back({std::move(label), e.wanted});
+        rows.push_back({std::move(label), e.wanted,
+            BuildWantedOverlayLine(e.name, playerId, e.level, e.wanted, e.crimes), WantedPointsRgb(e.wanted)});
     }
 
     wantedOverlay_.visible = true;

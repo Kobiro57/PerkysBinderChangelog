@@ -3,6 +3,8 @@
 #include <chrono>
 #include "StaminaGauge.h"
 #include <functional>
+#include <cstdint>
+#include <optional>
 #include <map>
 #include <string>
 #include <vector>
@@ -77,6 +79,8 @@ enum class OnlineOverlayStyle {
 struct PersistentOverlayCountRow {
     std::string label;
     int count = 0;
+    std::string displayText;
+    std::optional<std::uint32_t> textColorRgb;
 };
 
 struct PersistentOverlayData {

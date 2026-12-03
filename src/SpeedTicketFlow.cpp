@@ -74,7 +74,7 @@ std::string SelectedLabel(const SpeedTicketDialog& dialog, int row) {
     return Trim(plain);
 }
 
-int FindUniqueRow(const SpeedTicketDialog& dialog, const std::string& wanted, bool requirePoints) {
+int FindUniqueRow(const SpeedTicketDialog& dialog, const std::string& wanted) {
     const auto rows = Rows(dialog.text);
     const std::size_t first = dialog.style == 5 ? 1 : 0; // Tablist header is not selectable.
     int found = -1;
@@ -82,11 +82,10 @@ int FindUniqueRow(const SpeedTicketDialog& dialog, const std::string& wanted, bo
         const auto tab = rows[index].find('\t');
         const std::string label = rows[index].substr(0, tab);
         if (Compact(label) != wanted) continue;
-        if (requirePoints && tab != std::string::npos) {
-            const auto next = rows[index].find('\t', tab + 1);
-            const std::string points = rows[index].substr(tab + 1, next == std::string::npos ? next : next - tab - 1);
-            if (Compact(points) != "15") return -1;
-        }
+        if (tab == std::string::npos) return -1;
+        const auto next = rows[index].find('\t', tab + 1);
+        const std::string points = rows[index].substr(tab + 1, next == std::string::npos ? next : next - tab - 1);
+        if (Compact(points) != "8") return -1;
         if (found >= 0) return -1; // Ambiguous labels must not choose an arbitrary row.
         found = static_cast<int>(index - first);
     }
@@ -104,7 +103,7 @@ bool IsExpectedInput(const SpeedTicketDialog& dialog) {
     for (const auto& row : Rows(dialog.text)) {
         const std::string value = Compact(row);
         reason = reason || value == "grundgeschwindigkeitsueberschreitungab20kmh";
-        points = points || value == "wantedpunkte15";
+        points = points || value == "wantedpunkte8";
         prompt = prompt || value == "bittespieleridodernameeingeben";
     }
     return reason && points && prompt;
@@ -137,7 +136,7 @@ bool SpeedTicketFlow::Start(const std::string& arguments, unsigned long now, std
     }
     Reset();
     playerId_ = playerId;
-    stage_ = Stage::Category;
+    stage_ = Stage::Offence;
     stageStartedAt_ = now;
     return true;
 }
@@ -191,16 +190,9 @@ SpeedTicketAction SpeedTicketFlow::OnDialog(const SpeedTicketDialog& dialog, uns
     if (dialog.id < 0 || dialog.id == 65535) return Cancel("Speed-Ablauf abgebrochen: Dialog geschlossen.");
     SpeedTicketAction action;
     action.dialogId = dialog.id;
-    if (stage_ == Stage::Category && IsListStyle(dialog.style)
+    if (stage_ == Stage::Offence && IsListStyle(dialog.style)
         && Compact(dialog.caption) == "staatwantedkatalog") {
-        action.row = FindUniqueRow(dialog, "ordnungswidrigkeit", false);
-        if (action.row < 0) return Cancel("Speed-Ablauf abgebrochen: Ordnungswidrigkeit nicht eindeutig gefunden.");
-        action.kind = SpeedTicketAction::Kind::SelectRow;
-        action.input = SelectedLabel(dialog, action.row);
-        stage_ = Stage::Offence;
-    } else if (stage_ == Stage::Offence && IsListStyle(dialog.style)
-        && Compact(dialog.caption) == "wantedsordnungswidrigkeit") {
-        action.row = FindUniqueRow(dialog, "geschwindigkeitsueberschreitungab20kmh", true);
+        action.row = FindUniqueRow(dialog, "geschwindigkeitsueberschreitungab20kmh");
         if (action.row < 0) return Cancel("Speed-Ablauf abgebrochen: Geschwindigkeitsversto\xC3\x9F ab 20 km/h nicht eindeutig gefunden.");
         action.kind = SpeedTicketAction::Kind::SelectRow;
         action.input = SelectedLabel(dialog, action.row);

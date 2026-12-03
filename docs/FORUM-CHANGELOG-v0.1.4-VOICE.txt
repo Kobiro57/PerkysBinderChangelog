@@ -1,0 +1,10 @@
+NLBinder v0.1.4 – Sprachsteuerung und SAPD Voice Dispatch
+
+- Sprachbefehle für einzeln freigegebene Binds, mit Aliasen und Push-to-Talk.
+- Mikrofontest und -pegel, optionaler Testmodus, lokale Sprachausgabe und Voice-Overlay.
+- Optionaler Funkfilter und selbst erzeugte Signaltöne für die Sprachausgabe.
+- SAPD Voice Dispatch mit verpflichtender Bestätigung vor der Bearbeitung des Wanted-Dialogs.
+- Wantedliste bei unvollständigen Antworten abgesichert; Hafenarbeiter und Happy-Hour-Lohnmeldungen ergänzt.
+- Deutsche Spracherkennung und Sprachausgabe laufen über die lokal installierten Windows-SAPI-Komponenten.
+
+Hinweise: Tests im laufenden GTA, mit Mikrofon sowie mit tatsächlicher Audioausgabe stehen noch aus. Sprach-Binds verwenden aus Sicherheitsgründen nur unterstützte Aktionen. Details und Einschränkungen stehen in der Anleitung.

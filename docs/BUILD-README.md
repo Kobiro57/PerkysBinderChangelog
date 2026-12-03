@@ -16,7 +16,9 @@ Advanced keybinder and combat-assist plugin for GTA San Andreas Multiplayer (SA-
 - **Settings Management** — All configuration is unified in a single `keybinder.json` file: keybinds, kill tracker data, hitmarker presets, interface editor presets, theme settings, and QuickMap options.
 - **State Synchronization** — Stats and job skills synchronize after login. **Einstellungen → General → Tacho → Aktuellen Spielstand synchronisieren** repeats the same import manually and confirms completion locally after the new values are saved.
 
-- **Police Wanted Labels** — Confirmed SAPD/LSPD members with the Wanted overlay enabled see red wanted labels alongside actually drawn native player names, including drivers and passengers. Visibility and range follow the native nametag. The Wanted table includes current SA-MP player IDs when resolved.
+- **Police Wanted Labels** — Wanted rows show current SA-MP ID, wanted level, wanted points and crime count. Point colors are green below 30, orange at 30–39 and red from 40. Nearby labels use the same colors and follow actual native name visibility, including vehicle occupants; SAPD/LSPD access remains required.
+
+- **Speed Tickets** — `/speed` selects the exact speeding offence from the flat `/su` catalogue (20 km/h threshold, 8 wanted points), then automatically submits the verified player ID. Unexpected dialogs and role loss remain guarded.
 
 - **Quick Forum Keyboard** — The in-game `/forum` keyboard bridge supports text input including German AltGr special characters, preserving browser copy/paste shortcuts and Esc-close behavior. The pinned browser runtime cef156-r1 remains in use.
 

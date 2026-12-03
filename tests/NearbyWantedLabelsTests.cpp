@@ -112,7 +112,7 @@ int RunNearbyWantedLabelsTests() {
     CHECK(!MatchesNativePlayerNameTag("[GESUCHT | 15 Wanteds]", "Lesch", 20));
     CHECK(!MatchesNativePlayerNameTag(std::string(193, 'x'), "Lesch", 20));
     s = VisibleSample();
-    CHECK(BuildWantedLabelForNativeDraw(s, snapshot, "Lesch (20)", "Lesch") == "[GESUCHT | 15 Wanteds]");
+    CHECK(BuildWantedLabelForNativeDraw(s, snapshot, "Lesch (20)", "Lesch") == "[GESUCHT - 15]");
     s.nativeNameTagVisible = false;
     CHECK(BuildWantedLabelForNativeDraw(s, snapshot, "Lesch (20)", "Lesch").empty());
     s = VisibleSample();
@@ -123,10 +123,21 @@ int RunNearbyWantedLabelsTests() {
     snapshot.fetchStatus = OnlineFetchStatus::Stale;
     CHECK(BuildWantedLabelForNativeDraw(s, snapshot, "Lesch (20)", "Lesch").empty());
     snapshot.fetchStatus = OnlineFetchStatus::Live;
-    CHECK(BuildNearbyWantedLabel(15) == "[GESUCHT | 15 Wanteds]");
-    CHECK(BuildNearbyWantedLabel(1) == "[GESUCHT | 1 Wanteds]");
+    CHECK(BuildNearbyWantedLabel(15) == "[GESUCHT - 15]");
+    CHECK(BuildNearbyWantedLabel(1) == "[GESUCHT - 1]");
     CHECK(BuildNearbyWantedLabel(0).empty());
     CHECK(BuildNearbyWantedLabel(-1).empty());
+    snapshot.wantedOverride = true;
+    snapshot.wantedFetchStatus = OnlineFetchStatus::Live;
+    snapshot.fetchStatus = OnlineFetchStatus::Offline;
+    snapshot.wantedPlayers = {player};
+    snapshot.wantedPlayers[0].wanted = 40;
+    s = VisibleSample();
+    CHECK(FindLiveWantedForName(snapshot, "Lesch") == 40);
+    CHECK(BuildWantedLabelForNativeDraw(s, snapshot, "Lesch (20)", "Lesch") == "[GESUCHT - 40]");
+    CHECK(!snapshot.IsLive()); // A wanted list never authorizes general online data.
+    snapshot.wantedFetchStatus = OnlineFetchStatus::Stale;
+    CHECK(!FindLiveWantedForName(snapshot, "Lesch"));
     std::printf("NearbyWantedLabelsTests: %d checks, %d failures\n", checks, failures);
     return failures;
 }

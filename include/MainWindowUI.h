@@ -25,6 +25,7 @@
 #include <functional>
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 class SAMPBridge;
@@ -53,6 +54,8 @@ enum class NavCategory {
     Settings = 4,
     Help = 5,
     Online = 6,
+    Voice = 7,
+    VoiceDispatch = 8,
 };
 
 enum class SettingsSubtab {
@@ -121,6 +124,16 @@ public:
     void ResetCloseRequest();
     bool RequestManualStateSynchronization();
     void PersistWindowState();
+    bool IsVoiceMoveModeActive() const { return voiceMoveMode_; }
+    void StopVoiceMoveMode() { voiceMoveMode_ = false; }
+    void SetVoiceStatus(const std::string& status, const std::string& recognized, const std::string& bind, float level);
+    void AddVoiceHistory(const std::string& entry);
+    void SetVoiceDevices(const std::vector<std::pair<std::string, std::string>>& microphones,
+                         const std::vector<std::pair<std::string, std::string>>& voices);
+    void SetVoiceDevicesRefreshCallback(std::function<void()> callback) { voiceDevicesRefresh_ = std::move(callback); }
+    void SetVoiceMicTestCallback(std::function<void(bool)> callback) { voiceMicTestCallback_ = std::move(callback); }
+    bool IsVoiceMicTestActive() const { return voiceMicTestActive_; }
+    void StopVoiceMicTest();
 
 private:
     NavCategory currentCategory_ = NavCategory::Keybinds;
@@ -151,6 +164,8 @@ private:
     void SyncKillTrackerSettings();
     void RenderHelpView();
     void RenderOnlineView();
+    void RenderVoiceView();
+    void RenderVoiceDispatchView();
     void SyncUiOpenSettingsBuffers();
     void SaveUiOpenSettings();
     void SaveSpeedometerSettings();
@@ -207,6 +222,18 @@ private:
     bool closeRequested_ = false;
     bool showKillMessageVariables_ = false;
     std::string stateSynchronizationError_;
+    bool voiceMoveMode_ = false;
+    bool voiceMicTestActive_ = false;
+    bool voiceCapturePtt_ = false;
+    bool voiceCaptureConfirm_ = false;
+    int voiceCaptureFrame_ = -1;
+    std::vector<int> voiceCaptureIgnoreKeys_;
+    std::string voiceStatus_, voiceRecognized_, voiceBind_;
+    float voiceLevel_ = 0.0f;
+    std::vector<std::string> voiceHistory_;
+    std::vector<std::pair<std::string, std::string>> voiceMicrophones_, voiceVoices_;
+    std::function<void()> voiceDevicesRefresh_;
+    std::function<void(bool)> voiceMicTestCallback_;
 
     void HandleCreateKeybind();
     void HandleEditKeybind(const Keybind& keybind);

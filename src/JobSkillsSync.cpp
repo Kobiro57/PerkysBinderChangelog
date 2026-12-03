@@ -26,7 +26,7 @@ void SAMPBridge::UpdateStartupJobSkills(unsigned long now) {
 #else
     const bool ready = true;
 #endif
-    if (ready && !startupJobSkillsRequested_ && !speedTicketFlow_.IsActive()
+    if (ready && !startupJobSkillsRequested_ && !speedTicketFlow_.IsActive() && !voiceDispatchFlow_.IsActive()
         && !IsChatOpen() && !IsDialogOpen() && !IsCursorActive()) {
         startupJobSkillsRequested_ = true;
         startupJobSkillsRequestedAt_ = now;

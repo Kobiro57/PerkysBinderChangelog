@@ -1,5 +1,6 @@
 #include "../include/NearbyWantedLabels.h"
 #include "../include/OnlineDataManager.h"
+#include "../include/WantedPresentation.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -98,7 +99,7 @@ void __fastcall HookedDrawLabel(samp::CPlayerTags* self, void*, sampapi::CVector
             cachedSnapshot = cachedPolice ? currentOnline->GetSnapshotCopy() : OnlineSnapshot{};
             cacheValid = true;
         }
-        if (!cachedPolice || !cachedSnapshot.IsLive()) return;
+        if (!cachedPolice || !cachedSnapshot.IsWantedLive()) return;
         // A draw invocation can still be clipped inside the native function.
         // Require the original name anchor onscreen before shifting our row.
         RwV3d anchor{originalPosition.x, originalPosition.y, originalPosition.z};
@@ -117,6 +118,7 @@ void __fastcall HookedDrawLabel(samp::CPlayerTags* self, void*, sampapi::CVector
         const std::string nativeText(text, length);
         int matchedId = -1;
         std::string label;
+        std::uint32_t labelRgb = WantedPointsRgb(0);
         for (int id = 0; id < samp::CPlayerPool::MAX_PLAYERS; ++id) {
             if (id == pool->m_nLocalPlayerId || !pool->m_bNotEmpty[id]) continue;
             const auto* info = pool->m_pObject[id];
@@ -137,6 +139,8 @@ void __fastcall HookedDrawLabel(samp::CPlayerTags* self, void*, sampapi::CVector
             state.localPlayerId = pool->m_nLocalPlayerId;
             state.playerId = id;
             label = BuildWantedLabelForNativeDraw(state, cachedSnapshot, nativeText, info->m_szNick);
+            if (const auto points = FindLiveWantedForName(cachedSnapshot, info->m_szNick))
+                labelRgb = WantedPointsRgb(*points);
         }
         if (label.empty()) return;
         sampapi::CVector wantedPosition = originalPosition;
@@ -144,8 +148,8 @@ void __fastcall HookedDrawLabel(samp::CPlayerTags* self, void*, sampapi::CVector
         struct DrawingGuard { DrawingGuard() { drawingWanted = true; } ~DrawingGuard() { drawingWanted = false; } } guard;
         // Keep the original alpha and native distance/fade behavior. The
         // trampoline prevents observing our additional row recursively.
-        const D3DCOLOR red = (color & 0xFF000000u) | 0x00FF3030u;
-        hook->thiscall<void>(self, &wantedPosition, label.c_str(), red, distance, false, 0);
+        const D3DCOLOR annotationColor = (color & 0xFF000000u) | labelRgb;
+        hook->thiscall<void>(self, &wantedPosition, label.c_str(), annotationColor, distance, false, 0);
     } catch (...) {
         // The optional annotation must not interrupt the native name pass.
     }
@@ -161,12 +165,12 @@ bool ShouldShowNearbyWantedLabel(const NearbyWantedLabelState& s) {
 }
 
 std::optional<int> FindLiveWantedForName(const OnlineSnapshot& snapshot, const std::string& name) {
-    if (!snapshot.IsLive()) return std::nullopt;
+    if (!snapshot.IsWantedLive()) return std::nullopt;
     const auto normalized = NormalizeWantedName(name);
     if (normalized.empty()) return std::nullopt;
     std::optional<int> found;
     bool matched = false;
-    for (const auto& player : snapshot.players) {
+    for (const auto& player : snapshot.WantedPlayers()) {
         if (NormalizeWantedName(player.name) != normalized) continue;
         if (matched) return std::nullopt;
         matched = true;
@@ -176,7 +180,7 @@ std::optional<int> FindLiveWantedForName(const OnlineSnapshot& snapshot, const s
 }
 
 std::string BuildNearbyWantedLabel(int wanted) {
-    return wanted > 0 ? "[GESUCHT | " + std::to_string(wanted) + " Wanteds]" : std::string{};
+    return wanted > 0 ? "[GESUCHT - " + std::to_string(wanted) + "]" : std::string{};
 }
 
 bool MatchesNativePlayerNameTag(const std::string& text, const std::string& name, int id) {

@@ -27,6 +27,8 @@ public:
     void SetImGuiOverlay(ImGuiOverlay* overlay);
     void SetQuickMapVisibleCallback(std::function<bool()> callback);
     bool HandleEarlyKeyEvent(int key, bool keyDown);
+    // Reserve a key already consumed by another input feature for this press.
+    void ConsumeEarlyKeyEvent(int key);
     void ApplyEarlySuppressedKeys() const;
     void ClearTransientInputState();
 

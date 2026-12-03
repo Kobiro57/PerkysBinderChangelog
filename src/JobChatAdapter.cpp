@@ -174,13 +174,15 @@ std::string ExtractJobPrefix(const std::string& normalizedLine) {
 
 bool EmitChatEvent(const std::shared_ptr<jobs::JobChatAdapterState>& state,
                    const char* prefix,
-                   const char* text) {
+                   const char* text,
+                   int entryType) {
     if (!state || !state->isAlive || (!state->callback && !state->visibilityFilter)) {
         return true;
     }
 
     jobs::JobChatEvent event;
     event.hasPlayerPrefix = prefix != nullptr && prefix[0] != '\0';
+    event.entryType = entryType;
     event.rawLine = ConvertGameEncodingToUtf8(BuildRawLine(prefix, text));
     event.timestampFreeLine = TrimCopy(StripTimestamp(event.rawLine));
     event.normalizedLine = TrimCopy(StripColorCodes(event.timestampFreeLine));
@@ -219,13 +221,12 @@ void __fastcall HookedAddEntry(sampapi::v03dl::CChat* chat,
                                const char* prefix,
                                unsigned long textColor,
                                unsigned long prefixColor) {
-    (void)nType;
     (void)textColor;
     (void)prefixColor;
 
     bool visible = true;
     if (auto state = GetAdapterStateSlot().lock()) {
-        visible = EmitChatEvent(state, prefix, text);
+        visible = EmitChatEvent(state, prefix, text, nType);
     }
 
     if (visible && g_addEntryHook != nullptr) {
@@ -268,7 +269,7 @@ bool JobChatAdapter::Initialize() {
             (void)prefixColor;
 
             if (auto state = weakState.lock()) {
-                EmitChatEvent(state, prefix, text);
+                EmitChatEvent(state, prefix, text, sampapi::v03dl::CChat::ENTRY_TYPE_INFO);
             }
         });
     }
@@ -329,8 +330,8 @@ void JobChatAdapter::SetVisibilityFilter(JobChatVisibilityFilter filter) {
 }
 
 #ifdef KEYBINDER_TESTING
-bool JobChatAdapter::DispatchLineForTesting(const char* prefix, const char* text) const {
-    return EmitChatEvent(state_, prefix, text);
+bool JobChatAdapter::DispatchLineForTesting(const char* prefix, const char* text, int entryType) const {
+    return EmitChatEvent(state_, prefix, text, entryType);
 }
 #endif
 

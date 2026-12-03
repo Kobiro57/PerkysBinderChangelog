@@ -114,7 +114,7 @@ bool TestEmbeddedRegistryLoadsGatheredMessageSupport() {
     return true;
 }
 
-bool TestEmbeddedRegistryLoadsHolzfaellerAndBauarbeiter() {
+bool TestEmbeddedRegistryLoadsHolzfaellerBauarbeiterAndHafenarbeiter() {
     jobs::JobRegistry registry;
     jobs::JobRegistry::Snapshot snapshot;
 
@@ -122,25 +122,36 @@ bool TestEmbeddedRegistryLoadsHolzfaellerAndBauarbeiter() {
 
     const jobs::JobDefinition* holzfaeller = nullptr;
     const jobs::JobDefinition* bauarbeiter = nullptr;
+    const jobs::JobDefinition* hafenarbeiter = nullptr;
     for (const jobs::JobDefinition& definition : snapshot.jobs) {
         if (definition.id == "holzfaeller") {
             holzfaeller = &definition;
         } else if (definition.id == "bauarbeiter") {
             bauarbeiter = &definition;
+        } else if (definition.id == "hafenarbeiter") {
+            hafenarbeiter = &definition;
         }
     }
 
     ASSERT_TRUE(holzfaeller != nullptr);
     ASSERT_TRUE(bauarbeiter != nullptr);
+    ASSERT_TRUE(hafenarbeiter != nullptr);
     ASSERT_EQ(holzfaeller->name, std::string("Holzfäller"));
     ASSERT_EQ(bauarbeiter->name, std::string("Bauarbeiter"));
+    ASSERT_EQ(hafenarbeiter->name, std::string("Hafenarbeiter"));
     ASSERT_TRUE(holzfaeller->enabled);
     ASSERT_TRUE(bauarbeiter->enabled);
+    ASSERT_TRUE(hafenarbeiter->enabled);
     ASSERT_EQ(holzfaeller->speakerAliases.size(), static_cast<std::size_t>(2));
     ASSERT_EQ(holzfaeller->speakerAliases[0], std::string("Holzfaeller"));
     ASSERT_EQ(holzfaeller->speakerAliases[1], std::string("Vince Redwood"));
     ASSERT_EQ(holzfaeller->parserRules.size(), static_cast<std::size_t>(5));
     ASSERT_EQ(bauarbeiter->parserRules.size(), static_cast<std::size_t>(2));
+    ASSERT_EQ(hafenarbeiter->parserRules.size(), static_cast<std::size_t>(2));
+    ASSERT_EQ(hafenarbeiter->parserRules[0].eventType, std::string("earning"));
+    ASSERT_EQ(hafenarbeiter->parserRules[0].captureGroups.at("amount"), 1);
+    ASSERT_EQ(hafenarbeiter->parserRules[1].eventType, std::string("skill_level_absolute"));
+    ASSERT_EQ(hafenarbeiter->parserRules[1].captureGroups.at("level"), 1);
 
     for (const jobs::JobDefinition* definition : {holzfaeller, bauarbeiter}) {
         ASSERT_EQ(definition->parserRules[0].eventType, std::string("earning"));
@@ -175,6 +186,26 @@ bool TestEmbeddedRegistryLoadsHolzfaellerAndBauarbeiter() {
     ASSERT_EQ(bauarbeiter->skillTree[2].perkValue, std::string("10%"));
     ASSERT_EQ(bauarbeiter->skillTree[3].perkValue, std::string("Business: Blueberry Construction"));
     ASSERT_EQ(bauarbeiter->skillTree[4].perkValue, std::string("25%"));
+
+    const int hafenarbeiterThresholds[] = {25, 100, 300, 500, 750, 1000, 1500, 2000};
+    const char* hafenarbeiterRewards[] = {
+        "Mule-LKW beladen", "Hafenkran bedienen, Yankee-LKW beladen & Hafenarbeiter-Skin",
+        "Hochregal-Kisten & Gefahrgut-Container verladen", "+10% Lohn",
+        "Business: San Fierro Port Authority", "+25% Lohn",
+        "Job-Achievement freigeschaltet", "Gabelstapler beim Fahrzeughändler kaufbar"
+    };
+    ASSERT_EQ(hafenarbeiter->skillTree.size(), static_cast<std::size_t>(8));
+    for (std::size_t i = 0; i < hafenarbeiter->skillTree.size(); ++i) {
+        ASSERT_EQ(hafenarbeiter->skillTree[i].maxPoints, hafenarbeiterThresholds[i]);
+        ASSERT_EQ(hafenarbeiter->skillTree[i].name, std::string(hafenarbeiterRewards[i]));
+        ASSERT_EQ(hafenarbeiter->skillTree[i].unlockOrder, static_cast<int>(i + 1));
+    }
+    ASSERT_EQ(hafenarbeiter->skillTree[3].perkValue, std::string("10%"));
+    ASSERT_EQ(hafenarbeiter->skillTree[4].perkType, std::string("business"));
+    ASSERT_EQ(hafenarbeiter->skillTree[4].perkValue, std::string("Business: San Fierro Port Authority"));
+    ASSERT_EQ(hafenarbeiter->skillTree[5].perkValue, std::string("25%"));
+    ASSERT_EQ(hafenarbeiter->skillTree[6].perkType, std::string("achievement"));
+    ASSERT_EQ(hafenarbeiter->skillTree[7].perkType, std::string("privatfahrzeug"));
     return true;
 }
 
@@ -237,7 +268,7 @@ int RunJobRegistryTests() {
 
     RUN_TEST(TestEmbeddedRegistryLoadsLandwirt);
     RUN_TEST(TestEmbeddedRegistryLoadsGatheredMessageSupport);
-    RUN_TEST(TestEmbeddedRegistryLoadsHolzfaellerAndBauarbeiter);
+    RUN_TEST(TestEmbeddedRegistryLoadsHolzfaellerBauarbeiterAndHafenarbeiter);
     RUN_TEST(TestEmbeddedRegistryDecodesUnicodeEscapesInPatterns);
     RUN_TEST(TestInvalidRegistryFailsSafely);
 

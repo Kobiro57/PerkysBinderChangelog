@@ -436,7 +436,7 @@ void TestObservedNovaScreenshotLayoutThroughCompressedRpcWithDynamicPlayerName()
     }
 }
 
-void TestSpeedCommandPerformsThreeExactDialogRepliesAndSubmitsOnlyOnce() {
+void TestSpeedCommandUsesFlatCatalogueAndSubmitsOnlyOnce() {
     for (const std::string target : {"57", "kOBIRO", "iro"}) {
     Context context;
     auto hooks = context.Hooks();
@@ -452,27 +452,23 @@ void TestSpeedCommandPerformsThreeExactDialogRepliesAndSubmitsOnlyOnce() {
     CHECK(bridge.RequestSpeedTicket(target, error));
     CHECK(context.commands == std::vector<std::string>{"/su"});
     CHECK(!bridge.RequestSpeedTicket("58", error));
-    CHECK(DeliverDialog(bridge, context, 500, 2, "Staat \xBB Wantedkatalog", "Ordnungswidrigkeit\nVergehen\nVerbrechen"));
-    bridge.Update();
-    CHECK(context.replies.size() == 1 && context.hidden == 1);
-    CHECK(context.replies[0] == std::make_tuple(500, 1, 0, std::string("Ordnungswidrigkeit")));
     const std::string offence = "Geschwindigkeits\xFC" "berschreitung ab 20km/h";
     const std::string catalogue = "Tatbestand\tWantedpunkte\nLeichter Versto\xDF gegen die StVO\t3\n"
-        "Schwerer Versto\xDF gegen die StVO\t5\nParken innerhalb eines Sperrgebiets\t2\n"
-        "Erregung \xF6" "ffentlichen \xC4rgernisses\t8\nUmweltverschmutzung\t9\n" + offence + "\t15";
-    CHECK(DeliverDialog(bridge, context, 501, 5, "Wanteds \xBB Ordnungswidrigkeit", catalogue));
+        "Schwerer Versto\xDF gegen die StVO\t6\nParken innerhalb eines Sperrgebiets\t4\n"
+        "Erregung \xF6" "ffentlichen \xC4rgernisses\t5\nUmweltverschmutzung\t5\n" + offence + "\t8\nAmtsanma\xDFung\t20";
+    CHECK(DeliverDialog(bridge, context, 501, 5, "Staat \xBB Wantedkatalog", catalogue));
+    bridge.Update();
+    CHECK(context.replies.size() == 1 && context.hidden == 1);
+    CHECK(context.replies[0] == std::make_tuple(501, 1, 5, offence));
+    CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", "Grund: " + offence
+        + "\nWantedpunkte: 8\n\nBitte Spieler-ID oder Name eingeben:"));
     bridge.Update();
     CHECK(context.replies.size() == 2 && context.hidden == 2);
-    CHECK(context.replies[1] == std::make_tuple(501, 1, 5, offence));
+    CHECK(context.replies[1] == std::make_tuple(502, 1, -1, std::string("57")));
     CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", "Grund: " + offence
-        + "\nWantedpunkte: 15\n\nBitte Spieler-ID oder Name eingeben:"));
+        + "\nWantedpunkte: 8\n\nBitte Spieler-ID oder Name eingeben:"));
     bridge.Update();
-    CHECK(context.replies.size() == 3 && context.hidden == 3);
-    CHECK(context.replies[2] == std::make_tuple(502, 1, -1, std::string("57")));
-    CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", "Grund: " + offence
-        + "\nWantedpunkte: 15\n\nBitte Spieler-ID oder Name eingeben:"));
-    bridge.Update();
-    CHECK(context.replies.size() == 3);
+    CHECK(context.replies.size() == 2);
     bridge.Shutdown();
     SAMPBridge::ResetTestingHooks();
     }
@@ -497,7 +493,8 @@ void TestSpeedRequiresPoliceBeforeCommandsAndRevokesQueuedDialogReplies() {
     faction = "SAPD";
     CHECK(bridge.RequestSpeedTicket("57", error));
     CHECK(context.commands == std::vector<std::string>{"/su"});
-    CHECK(DeliverDialog(bridge, context, 550, 2, "Staat \xBB Wantedkatalog", "Ordnungswidrigkeit\nVergehen\nVerbrechen"));
+    CHECK(DeliverDialog(bridge, context, 550, 5, "Staat \xBB Wantedkatalog",
+        "Tatbestand\tWantedpunkte\nGeschwindigkeits\xFC" "berschreitung ab 20km/h\t8"));
     faction = "Red County Brotherhood"; // Revoke before consuming the queued catalogue.
     bridge.Update();
     CHECK(context.replies.empty() && context.hidden == 0);
@@ -518,6 +515,95 @@ void TestSpeedRequiresPoliceBeforeCommandsAndRevokesQueuedDialogReplies() {
     CHECK(!bridge.RequestSpeedTicket("57", error) && error == "Du bist kein Polizist.");
     bridge.Shutdown();
     SAMPBridge::ResetTestingHooks();
+}
+
+void TestVoiceDispatchNeedsConfirmationAndValidatedServerDialogs() {
+    Context context;
+    auto hooks = context.Hooks();
+    hooks.getPlayerName = [](int id) { return id == 57 ? std::string("KOBiRO") : std::string(); };
+    SAMPBridge::SetTestingHooks(hooks);
+    SAMPBridge bridge;
+    std::string faction = "SAPD", error;
+    bridge.SetLocalFactionProvider([&]() { return faction; });
+    CHECK(bridge.Initialize());
+    bridge.Update();
+    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
+    bridge.SetVoiceDispatchAccessProvider([]() -> bool { throw 1; });
+    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
+    bridge.SetVoiceDispatchAccessProvider([] { return true; });
+    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", false, 10000, error));
+    CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
+    CHECK(context.commands.empty() && context.replies.empty());
+    CHECK(!bridge.RequestSpeedTicket("57", error)); // No competing /su while awaiting confirmation.
+    CHECK(context.commands.empty());
+    context.input.get()->m_bEnabled = TRUE;
+    CHECK(!bridge.ConfirmVoiceDispatch() && context.commands.empty());
+    context.input.get()->m_bEnabled = FALSE;
+    CHECK(bridge.ConfirmVoiceDispatch() && context.commands == std::vector<std::string>{"/su"});
+    std::string catalogue = "Tatbestand\tWantedpunkte\nDiebstahl\t15\nRaub\t40";
+    CHECK(DeliverDialog(bridge, context, 501, 5, "Staat \xBB Wantedkatalog", catalogue));
+    context.dialog.get()->m_szText = catalogue.data();
+    bridge.Update();
+    CHECK(context.replies.size() == 1 && context.replies[0] == std::make_tuple(501, 1, 1, std::string("Raub")));
+    std::string input = "Grund: Raub\nWantedpunkte: 40\n\nBitte Spieler-ID oder Name eingeben:";
+    CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", input));
+    context.dialog.get()->m_szText = input.data();
+    bridge.Update();
+    CHECK(context.replies.size() == 2 && context.replies[1] == std::make_tuple(502, 1, -1, std::string("57")));
+    bridge.Update();
+    CHECK(context.replies.size() == 2);
+    context.dialog.get()->m_bIsActive = FALSE;
+    CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
+    faction = "Zivilist";
+    CHECK(!bridge.ConfirmVoiceDispatch());
+    CHECK(context.commands.size() == 1 && context.replies.size() == 2);
+    faction = "SAPD";
+    CHECK(bridge.RequestSpeedTicket("57", error));
+    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
+    CHECK(context.commands.size() == 2 && context.replies.size() == 2);
+    bridge.Shutdown();
+    SAMPBridge::ResetTestingHooks();
+}
+
+void TestVoiceDispatchAccessIsRecheckedBeforeEveryServerAction() {
+    for (int revokeStage = 0; revokeStage < 3; ++revokeStage) {
+        Context context;
+        auto hooks = context.Hooks();
+        hooks.getPlayerName = [](int id) { return id == 57 ? std::string("KOBiRO") : std::string(); };
+        SAMPBridge::SetTestingHooks(hooks);
+        SAMPBridge bridge;
+        bool allowed = true;
+        std::string error;
+        bridge.SetLocalFactionProvider([] { return std::string("SAPD"); });
+        bridge.SetVoiceDispatchAccessProvider([&] { return allowed; });
+        CHECK(bridge.Initialize());
+        bridge.Update();
+        CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
+        if (revokeStage == 0) {
+            allowed = false;
+            CHECK(!bridge.ConfirmVoiceDispatch());
+            CHECK(context.commands.empty() && context.replies.empty());
+        } else {
+            CHECK(bridge.ConfirmVoiceDispatch());
+            std::string catalogue = "Tatbestand\tWantedpunkte\nRaub\t40";
+            CHECK(DeliverDialog(bridge, context, 501, 5, "Staat \xBB Wantedkatalog", catalogue));
+            context.dialog.get()->m_szText = catalogue.data();
+            if (revokeStage == 1) allowed = false;
+            bridge.Update();
+            CHECK(context.replies.size() == static_cast<std::size_t>(revokeStage == 1 ? 0 : 1));
+            if (revokeStage == 2) {
+                std::string input = "Grund: Raub\nWantedpunkte: 40\n\nBitte Spieler-ID oder Name eingeben:";
+                CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", input));
+                context.dialog.get()->m_szText = input.data();
+                allowed = false;
+                bridge.Update();
+                CHECK(context.replies.size() == 1); // No player-ID submission after revocation.
+            }
+        }
+        CHECK(!bridge.GetVoiceDispatchFlow().IsActive());
+        bridge.Shutdown();
+        SAMPBridge::ResetTestingHooks();
+    }
 }
 
 void TestSynchronizedFactionIsBoundToOwnNameServerAndCurrentConnection() {
@@ -595,6 +681,8 @@ void TestStartupSynchronizesStatsThenJobSkillsAndKeepsExistingEarnings() {
     CHECK(DeliverDialog(bridge, context, 701, 5, "Jobs \xBB Skill\xFC" "bersicht", TestGameEncoding(table)));
     bridge.Update();
     CHECK(bridge.AreJobSkillsSynchronized() && context.closed == 2);
+    CHECK(expected.count("hafenarbeiter") == 1);
+    CHECK(tracker->GetAdjustedHighestSkill("hafenarbeiter") == expected.at("hafenarbeiter"));
     int notices = 0;
     for (const auto& message : context.localMessages) if (message.find("Synchronisation abgeschlossen.") != std::string::npos) ++notices;
     CHECK(notices == 1);
@@ -941,8 +1029,10 @@ int RunStartupStatsSyncTests() {
     TestAllStatsDialogStylesImportCloseAndSendRealTotalInSameFrame();
     TestManualStatsRecoversAfterTimeoutAndOtherDialogsStayOpen();
     TestObservedNovaScreenshotLayoutThroughCompressedRpcWithDynamicPlayerName();
-    TestSpeedCommandPerformsThreeExactDialogRepliesAndSubmitsOnlyOnce();
+    TestSpeedCommandUsesFlatCatalogueAndSubmitsOnlyOnce();
     TestSpeedRequiresPoliceBeforeCommandsAndRevokesQueuedDialogReplies();
+    TestVoiceDispatchNeedsConfirmationAndValidatedServerDialogs();
+    TestVoiceDispatchAccessIsRecheckedBeforeEveryServerAction();
     TestSynchronizedFactionIsBoundToOwnNameServerAndCurrentConnection();
     TestStartupSynchronizesStatsThenJobSkillsAndKeepsExistingEarnings();
     TestManualFullSyncReusesPipelineAndImportsFreshValuesWithoutNewKills();

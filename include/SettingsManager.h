@@ -52,6 +52,32 @@ struct WeaponIconSelection {
 };
 
 struct Settings {
+    // Voice commands are always opt-in; microphone is used only while held.
+    bool voice_enabled = false;
+    int voice_ptt_key = 'T';
+    bool voice_ptt_alt = true;
+    bool voice_ptt_ctrl = false;
+    bool voice_ptt_shift = false;
+    bool voice_test_mode = false;
+    bool voice_overlay_enabled = true;
+    bool voice_tts_enabled = false;
+    int voice_tts_volume = 80;
+    bool voice_sounds_enabled = true;
+    int voice_confidence = 0; // SAPI normal (0) or high (1).
+    std::string voice_mic_id;
+    std::string voice_speaker_id;
+    bool voice_history_enabled = false;
+    bool voice_dispatch_enabled = false;
+    int voice_dispatch_confirm_key = 'X';
+    int voice_dispatch_timeout_seconds = 10;
+    bool voice_dispatch_duty_only = false;
+    bool voice_dispatch_sounds_enabled = true;
+    int voice_dispatch_volume = 80;
+    bool voice_dispatch_radio_filter = false;
+    bool voice_dispatch_tts_enabled = false;
+    float voice_overlay_x = -1.0f;
+    float voice_overlay_y = -1.0f;
+    float voice_overlay_scale = 1.0f;
     float dpi_scale = 1.0f;
     bool auto_detect_dpi = true;
     std::string ui_open_command_primary = "kb";

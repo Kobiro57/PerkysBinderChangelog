@@ -116,7 +116,7 @@ bool SAMPBridge::RequestManualStateSynchronization(std::string& error) {
         error = "Du musst eingeloggt und im Spiel sein, um deinen Spielstand zu synchronisieren.";
         return false;
     }
-    if (manualInputOwner_ || IsChatOpen() || IsDialogOpen() || speedTicketFlow_.IsActive()) {
+    if (manualInputOwner_ || IsChatOpen() || IsDialogOpen() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) {
         error = "Bitte beende zuerst die aktuelle Eingabe oder den ge\xC3\xB6" "ffneten Dialog.";
         return false;
     }
@@ -172,6 +172,7 @@ void SAMPBridge::CaptureStartupStatsDialog(const keybinder::StatsDialogEvent& ev
     std::lock_guard<std::mutex> lock(startupStatsMutex_);
     if (startupStatsDialogs_.size() < 8) startupStatsDialogs_.push_back(event);
     if (captureSpeedDialogs_.load(std::memory_order_acquire) && speedTicketDialogs_.size() < 8) speedTicketDialogs_.push_back(event);
+    if (captureVoiceDispatchDialogs_.load(std::memory_order_acquire) && voiceDispatchDialogs_.size() < 8) voiceDispatchDialogs_.push_back(event);
     if (jobSkillsDialogs_.size() < 8) jobSkillsDialogs_.push_back(event);
 }
 
@@ -342,7 +343,7 @@ void SAMPBridge::UpdateProtectedDeathVerification(unsigned long now) {
         return;
     }
     if (!startupStatsComplete_ || manualStateSyncPending_ || IsChatOpen() || IsDialogOpen()
-        || IsCursorActive() || speedTicketFlow_.IsActive()) return;
+        || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) return;
     // One immediate check, and at most one further check after the observed
     // three-second server death transition. No polling loop or jobskills query.
     if (protectedDeathStatsAttempts_ >= 2
@@ -382,7 +383,7 @@ void SAMPBridge::UpdateStartupStats(unsigned long now) {
 #else
         const bool ready = IsLocalCombatActive();
 #endif
-        if (!ready || name.empty() || IsChatOpen() || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive()) return;
+        if (!ready || name.empty() || IsChatOpen() || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) return;
         startupStatsRequested_ = true;
         startupStatsRequestedAt_ = now;
         startupStatsCollector_.Reset();

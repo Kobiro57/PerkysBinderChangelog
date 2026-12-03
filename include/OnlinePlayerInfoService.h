@@ -4,6 +4,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +23,8 @@ struct OnlinePlayerInfo {
     bool hasTeamRank = false;
     std::string teamRank;
     int wanted = 0;  // optional API field; defaults to 0 when absent or null
+    std::optional<int> wantedLevel;  // API wantedStars; distinct from account level
+    std::optional<int> wantedCrimes;
 };
 
 struct OnlinePlayerLookupResult {

@@ -6,6 +6,7 @@
 #include <string>
 #include <atomic>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <ctime>
 
@@ -21,10 +22,12 @@
 #include "ServerStatsSnapshot.h"
 #include "StatsDialogRPCAdapter.h"
 #include "SpeedTicketFlow.h"
+#include "VoiceDispatchFlow.h"
 #include "JobSkillsSnapshot.h"
 #include "DeathMessageRPCAdapter.h"
 #include "JobChatAdapter.h"
 #include "JobTracker.h"
+#include "WantedRefresh.h"
 #include "SAMP-API/include/sampapi/0.3.DL-1/CChat.h"
 #include "SAMP-API/include/sampapi/0.3.DL-1/CDialog.h"
 #include "SAMP-API/include/sampapi/0.3.DL-1/CGame.h"
@@ -65,8 +68,18 @@ public:
     bool InterceptManualTextInput(const std::string& gameText);
     bool IsAwaitingManualTextInput(const sampapi::v03dl::CInput* input) const;
     void ObserveStatsCommand(const std::string& cmd) const;
+    void ObserveWantedCommand(const std::string& cmd) const;
     bool SendSimulatedKillMessage(const std::string& text, std::string& error) const;
     bool RequestSpeedTicket(const std::string& arguments, std::string& error);
+    // Voice dispatch calls and getters must run on the game thread.
+    // Missing or throwing providers deny dispatch; rechecked before each action.
+    void SetVoiceDispatchAccessProvider(std::function<bool()> provider) { voiceDispatchAccessProvider_ = std::move(provider); }
+    bool RequestVoiceDispatch(const std::string& recognized, const std::string& player,
+        const std::string& offence, bool confident, unsigned long timeoutMs, std::string& error);
+    bool ConfirmVoiceDispatch();
+    void CancelVoiceDispatch();
+    const keybinder::VoiceDispatchFlow& GetVoiceDispatchFlow() const { return voiceDispatchFlow_; }
+    std::vector<std::pair<int, std::string>> GetVoiceDispatchPlayers() const;
     std::string GetLocalFaction() const;
     std::string GetSynchronizedFaction() const;
     void SetLocalFactionProvider(std::function<std::string()> provider) { localFactionProvider_ = std::move(provider); }
@@ -122,6 +135,9 @@ public:
     // Incoming chat line callback for external consumers (e.g. OnlineEventDetector)
     using IncomingChatCallback = std::function<void(const std::string&)>;
     void SetIncomingChatCallback(IncomingChatCallback callback);
+    void SetIncomingServerChatCallback(IncomingChatCallback callback);
+    void SetWantedRefreshEnabled(bool enabled);
+    void SetWantedDetailsNeededProvider(std::function<bool()> provider);
 
     // Called from internal hooks to relay incoming chat text
     void NotifyIncomingChat(const std::string& text);
@@ -202,7 +218,8 @@ public:
     void ProcessLocalSyncPacketForTesting(RakNet::BitStream* payload);
     bool ApplyLocalSyncVitalsForTesting(float& health, float& armour, unsigned char mode,
                                        unsigned short vehicle, const void* pedIdentity) const;
-    bool ProcessIncomingChatLineForTesting(const char* prefix, const char* text);
+    bool ProcessIncomingChatLineForTesting(const char* prefix, const char* text, int entryType = 4);
+    bool ShouldDisplayWantedChatForTesting(const char* text);
     void ProcessStatsDialogForTesting(const keybinder::StatsDialogEvent& event);
     bool ProcessStatsDialogRpcForTesting(RakNet::BitStream* payload);
 #endif
@@ -227,7 +244,13 @@ private:
     void CloseStartupStatsDialog(unsigned long now);
     void UpdateSpeedTicketFlow(unsigned long now);
     bool SendSpeedDialogChoice(const keybinder::SpeedTicketAction& action);
+    keybinder::VoiceDispatchContext CaptureVoiceDispatchContext() const;
+    void UpdateVoiceDispatchFlow(unsigned long now);
+    void ClearVoiceDispatchDialogs();
     void UpdateStartupJobSkills(unsigned long now);
+    void UpdateWantedRefresh(unsigned long now);
+    bool ShouldDisplayWantedChat(const jobs::JobChatEvent& event);
+    std::string WantedRefreshSession() const;
     void UpdateAutoEngineStart(unsigned long now);
     void ObserveServerEngineStartMessage(const std::string& text);
     bool ReadDriverVehicle(unsigned short& vehicleId, bool& engineOn) const;
@@ -482,6 +505,12 @@ private:
     sampapi::v03dl::CNetGame* manualInputConnection_ = nullptr;
     std::vector<std::string> registeredSlashCommands_;
     IncomingChatCallback incomingChatCallback_;
+    IncomingChatCallback incomingServerChatCallback_;
+    std::function<bool()> wantedDetailsNeededProvider_;
+    mutable std::mutex wantedRefreshMutex_;
+    mutable keybinder::WantedRefresh wantedRefresh_;
+    bool wantedRefreshEnabled_ = false;
+    std::atomic<bool> sendingAutomaticWantedRefresh_{false};
     bool serverCombatBaselineEstablished_ = false;
     bool ownStatsContext_ = false;
     unsigned long ownStatsContextTick_ = 0;
@@ -516,6 +545,7 @@ private:
     std::unique_ptr<keybinder::StatsDialogRPCAdapter> statsDialogAdapter_;
     keybinder::ServerStatsSnapshot synchronizedStats_;
     std::function<std::string()> localFactionProvider_;
+    std::function<bool()> voiceDispatchAccessProvider_;
     std::function<bool(const keybinder::ServerStatsSnapshot&)> statsSynchronizedCallback_;
     bool startupStatsConnected_ = false;
     bool startupStatsRequested_ = false;
@@ -541,6 +571,10 @@ private:
     std::atomic<bool> captureSpeedDialogs_{false};
     std::vector<keybinder::StatsDialogEvent> speedTicketDialogs_;
     std::vector<keybinder::StatsDialogEvent> pendingSpeedDialogs_;
+    keybinder::VoiceDispatchFlow voiceDispatchFlow_;
+    std::atomic<bool> captureVoiceDispatchDialogs_{false};
+    std::vector<keybinder::StatsDialogEvent> voiceDispatchDialogs_;
+    std::vector<keybinder::StatsDialogEvent> pendingVoiceDispatchDialogs_;
     bool startupJobSkillsRequested_ = false;
     bool startupJobSkillsComplete_ = false;
     bool startupJobSkillsFailed_ = false;

@@ -270,6 +270,15 @@ private:
                 if (!ParseNullableInteger(outPlayer.wanted)) {
                     return false;
                 }
+            } else if (key == "wantedStars" || key == "wantedCrimes") {
+                auto& value = key == "wantedStars" ? outPlayer.wantedLevel : outPlayer.wantedCrimes;
+                SkipWhitespace();
+                if (StartsWith("null")) { position_ += 4; value.reset(); }
+                else {
+                    int parsed = 0;
+                    if (!ParseInteger(parsed) || parsed < 0) return Fail("wanted details must be nonnegative integers or null");
+                    value = parsed;
+                }
             } else if (!SkipValue()) {
                 return false;
             }
