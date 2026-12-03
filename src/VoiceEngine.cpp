@@ -388,6 +388,7 @@ struct VoiceEngine::Impl {
         std::uint64_t active = 0;
         std::uint64_t startingGeneration = 0;
         std::string recognition;
+        std::wstring recognitionWide;
         int confidence = -2, recognizedCount = 0;
         bool recognitionAmbiguous = false, alternativesReported = false;
         bool streamEnded = false;
@@ -417,18 +418,30 @@ struct VoiceEngine::Impl {
                     SPPHRASE* parsed = nullptr;
                     if (SUCCEEDED(result->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &text, nullptr)) && text
                         && SUCCEEDED(result->GetPhrase(&parsed)) && parsed) {
-                        ++recognizedCount;
-                        recognition = Utf8(text);
-                        confidence = parsed->Rule.Confidence;
+                        if (recognizedCount == 0) {
+                            ++recognizedCount;
+                            recognitionWide = text;
+                            recognition = Utf8(text);
+                            confidence = parsed->Rule.Confidence;
+                        } else if (!VoiceSamePhrase(recognitionWide, text)) {
+                            // Two distinct completed phrases in one PTT session
+                            // are genuinely ambiguous; do not execute either.
+                            ++recognizedCount;
+                            recognitionAmbiguous = true;
+                        } else {
+                            // Repeated reports of the same completed phrase do
+                            // not constitute two different voice commands.
+                            confidence = (std::min)(confidence, static_cast<int>(parsed->Rule.Confidence));
+                        }
                         constexpr ULONG kMaxAlternates = 8;
                         ISpPhraseAlt* alternatives[kMaxAlternates]{};
                         ULONG returned = 0;
                         const HRESULT alternateResult = result->GetAlternates(parsed->Rule.ulFirstElement,
                             parsed->Rule.ulCountOfElements, kMaxAlternates, alternatives, &returned);
                         alternativesReported = SUCCEEDED(alternateResult) && returned > 0;
-                        // SAPI returns alternatives in likelihood order. If a
-                        // different phrase has equal or higher confidence,
-                        // accepting the winner could trigger the wrong action.
+                        // SAPI orders alternatives by likelihood. Its three
+                        // coarse confidence categories alone cannot establish
+                        // that two alternatives have identical scores.
                         if (SUCCEEDED(alternateResult)) for (ULONG i = 0; i < (std::min)(returned, kMaxAlternates); ++i) {
                             wchar_t* candidate = nullptr;
                             SPPHRASE* details = nullptr;
@@ -437,7 +450,9 @@ struct VoiceEngine::Impl {
                                     TRUE, &candidate, nullptr)) || !candidate
                                 || FAILED(alternative->GetPhrase(&details)) || !details) {
                                 recognitionAmbiguous = true; // malformed alternative: fail closed
-                            } else if (VoiceAlternativeConflicts(text, confidence, candidate, details->Rule.Confidence)) {
+                            } else if (VoiceAlternativeConflicts(text, parsed->Rule.Confidence, candidate,
+                                    details->Rule.Confidence, true, parsed->Rule.SREngineConfidence,
+                                    details->Rule.SREngineConfidence)) {
                                 recognitionAmbiguous = true;
                             }
                             CoTaskMemFree(candidate);
@@ -578,7 +593,7 @@ struct VoiceEngine::Impl {
             }
             if (start && StillHeld(next.generation)) {
                 close();
-                recognition.clear(); confidence = -2; recognizedCount = 0; streamEnded = false;
+                recognition.clear(); recognitionWide.clear(); confidence = -2; recognizedCount = 0; streamEnded = false;
                 recognitionAmbiguous = alternativesReported = false;
                 // Do not open the microphone until any own TTS playback has
                 // actually stopped; a bounded wait stays on the worker.

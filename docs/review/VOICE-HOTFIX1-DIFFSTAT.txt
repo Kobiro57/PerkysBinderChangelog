@@ -1,0 +1,14 @@
+ include/VoiceRecognitionPolicy.h |  40 +++--
+ src/KeybindEditorUI.cpp          |  12 +-
+ src/Main.cpp                     |  24 ++-
+ src/MainWindowUI.cpp             |   2 +-
+ src/VoiceEngine.cpp              |  31 +++-
+ tests/KeybindTests.cpp           |   2 +
+ tests/VoiceEngineTests.cpp       |   8 +-
+ tests/VoiceSapiStreamTests.cpp   | 165 ++++++++++++++++++++
+ tools/export_voice_hotfix1.bat   |  13 ++
+ tools/export_voice_hotfix1.py    | 213 +++++++++++++++++++++++++
+ tools/publish_voice_hotfix1.bat  |  13 ++
+ tools/publish_voice_hotfix1.py   | 324 +++++++++++++++++++++++++++++++++++++++
+ tools/run_tests.bat              |   1 +
+ 13 files changed, 820 insertions(+), 28 deletions(-)

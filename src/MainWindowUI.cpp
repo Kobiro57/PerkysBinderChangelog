@@ -261,7 +261,7 @@ constexpr std::array<SidebarNavItem, 8> kSidebarNavItems = {{
     { NavCategory::Mods, "Mods", kIconAppearance },
     { NavCategory::Online, "Online", kIconOnline },
     { NavCategory::Voice, "Sprachsteuerung", kIconKeyboard },
-    { NavCategory::VoiceDispatch, "SAPD Voice Dispatch", kIconOnline },
+    { NavCategory::VoiceDispatch, "SAPD-Funk", kIconOnline },
     { NavCategory::Settings, "Einstellungen", kIconSettings },
     { NavCategory::Help, "Hilfe", kIconHelp },
 }};

@@ -1455,3 +1455,11 @@ gesondert dokumentierten Installations- und Netzwerkbedingungen; siehe
   die Sprachausführung gesperrt. Manuell ausgelöste Binds bleiben verfügbar.
   Unterstützte Befehle sind `/stats`, `/oldstats`, `/jobskills`, `/gps`,
   `/gpslist` und die Chatkanäle `/f`, `/r`, `/d`, `/me`, `/do`, `/b`, `/s`.
+
+NLBinder v0.1.4 – Voice Hotfix 1
+
+- Menübutton in „SAPD-Funk“ umbenannt.
+- Sprach-Alias-Feld und Entfernen-Button an die verfügbare Breite angepasst.
+- Spracherkennung und Behandlung uneindeutiger Ergebnisse überarbeitet.
+
+Der vorherige Stand wurde im Spiel getestet und zeigte wiederholte Ablehnungen. Ein Mikrofon- und GTA-Livetest des neuen Hotfixes steht noch aus. Einzelheiten und Einschränkungen stehen in der Anleitung.

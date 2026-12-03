@@ -200,8 +200,16 @@ void KeybindEditorUI::RenderMainEditor() {
         RenderMutedWrappedText("Sprache unterstützt statischen Chat, Verzögerungen und ausgewählte Standardbefehle. Tastensimulation, Platzhalter und andere Befehle bleiben manuell nutzbar.");
         for (std::size_t i = 0; i < m_currentKeybind.voiceAliases.size();) {
             ImGui::PushID(static_cast<int>(i));
-            UIComponents::InputText("Sprach-Alias", &m_currentKeybind.voiceAliases[i], "Z.B. Zeige Statistik");
-            ImGui::SameLine();
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float availableWidth = ImGui::GetContentRegionAvail().x;
+            const float buttonWidth = ImGui::CalcTextSize("Entfernen").x + style.FramePadding.x * 2.0f;
+            const float edgeInset = (std::max)(2.0f * GetLayoutScale(), 2.0f);
+            const bool fitsOnOneLine = availableWidth >= buttonWidth + style.ItemSpacing.x + edgeInset + Scale(100.0f);
+            const float inputWidth = fitsOnOneLine
+                ? availableWidth - buttonWidth - style.ItemSpacing.x - edgeInset
+                : (std::max)(availableWidth - edgeInset, 1.0f);
+            UIComponents::InputText("Sprach-Alias", &m_currentKeybind.voiceAliases[i], "Z.B. Zeige Statistik", inputWidth);
+            if (fitsOnOneLine) ImGui::SameLine();
             const bool remove = UIComponents::GhostButton("Entfernen");
             ImGui::PopID();
             if (remove) m_currentKeybind.voiceAliases.erase(m_currentKeybind.voiceAliases.begin() + i);

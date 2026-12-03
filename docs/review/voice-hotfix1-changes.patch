@@ -1,0 +1,1052 @@
+diff --git a/include/VoiceRecognitionPolicy.h b/include/VoiceRecognitionPolicy.h
+index fd78a68..6280aa3 100644
+--- a/include/VoiceRecognitionPolicy.h
++++ b/include/VoiceRecognitionPolicy.h
+@@ -2,25 +2,41 @@
+ 
+ #include <windows.h>
+ #include <cwctype>
++#include <cmath>
+ #include <string_view>
+ 
+ namespace keybinder {
+ 
+-// A malformed or equally plausible different alternative must not execute a
+-// command. No-alternatives / unsupported-engine handling stays with SAPI.
++inline std::wstring_view VoiceTrimPhrase(std::wstring_view text) {
++    while (!text.empty() && std::iswspace(text.front())) text.remove_prefix(1);
++    while (!text.empty() && std::iswspace(text.back())) text.remove_suffix(1);
++    return text;
++}
++
++inline bool VoiceSamePhrase(std::wstring_view recognized, std::wstring_view alternative) {
++    recognized = VoiceTrimPhrase(recognized);
++    alternative = VoiceTrimPhrase(alternative);
++    return !recognized.empty() && !alternative.empty() && CompareStringOrdinal(recognized.data(),
++        static_cast<int>(recognized.size()), alternative.data(), static_cast<int>(alternative.size()), TRUE) == CSTR_EQUAL;
++}
++
++// SAPI confidence is only low/normal/high: equality of that category does not
++// mean equal probability. Alternatives are ordered by the recognizer. An
++// engine-specific score can report equal values when both scores exist;
++// -1 denotes an unavailable score. Equal or higher reported values are
++// conservatively rejected; missing data is not treated as an observed tie.
+ inline bool VoiceAlternativeConflicts(std::wstring_view recognized, int confidence,
+-    std::wstring_view alternative, int alternativeConfidence, bool valid = true) {
+-    auto trim = [](std::wstring_view text) {
+-        while (!text.empty() && std::iswspace(text.front())) text.remove_prefix(1);
+-        while (!text.empty() && std::iswspace(text.back())) text.remove_suffix(1);
+-        return text;
+-    };
+-    recognized = trim(recognized);
+-    alternative = trim(alternative);
++    std::wstring_view alternative, int alternativeConfidence, bool valid = true,
++    float engineConfidence = -1.0f, float alternativeEngineConfidence = -1.0f) {
++    recognized = VoiceTrimPhrase(recognized);
++    alternative = VoiceTrimPhrase(alternative);
+     if (!valid || recognized.empty() || alternative.empty() || confidence < -1 || confidence > 1
+         || alternativeConfidence < -1 || alternativeConfidence > 1) return true;
++    if (VoiceSamePhrase(recognized, alternative)) return false;
++    if (alternativeConfidence > confidence) return true;
+     if (alternativeConfidence < confidence) return false;
+-    return CompareStringOrdinal(recognized.data(), static_cast<int>(recognized.size()),
+-        alternative.data(), static_cast<int>(alternative.size()), TRUE) != CSTR_EQUAL;
++    const bool scoresAvailable = std::isfinite(engineConfidence) && std::isfinite(alternativeEngineConfidence)
++        && engineConfidence >= 0.0f && alternativeEngineConfidence >= 0.0f;
++    return scoresAvailable && alternativeEngineConfidence >= engineConfidence;
+ }
+ } // namespace keybinder
+diff --git a/src/KeybindEditorUI.cpp b/src/KeybindEditorUI.cpp
+index 601f0a4..0422194 100644
+--- a/src/KeybindEditorUI.cpp
++++ b/src/KeybindEditorUI.cpp
+@@ -200,8 +200,16 @@ void KeybindEditorUI::RenderMainEditor() {
+         RenderMutedWrappedText("Sprache unterstützt statischen Chat, Verzögerungen und ausgewählte Standardbefehle. Tastensimulation, Platzhalter und andere Befehle bleiben manuell nutzbar.");
+         for (std::size_t i = 0; i < m_currentKeybind.voiceAliases.size();) {
+             ImGui::PushID(static_cast<int>(i));
+-            UIComponents::InputText("Sprach-Alias", &m_currentKeybind.voiceAliases[i], "Z.B. Zeige Statistik");
+-            ImGui::SameLine();
++            const ImGuiStyle& style = ImGui::GetStyle();
++            const float availableWidth = ImGui::GetContentRegionAvail().x;
++            const float buttonWidth = ImGui::CalcTextSize("Entfernen").x + style.FramePadding.x * 2.0f;
++            const float edgeInset = (std::max)(2.0f * GetLayoutScale(), 2.0f);
++            const bool fitsOnOneLine = availableWidth >= buttonWidth + style.ItemSpacing.x + edgeInset + Scale(100.0f);
++            const float inputWidth = fitsOnOneLine
++                ? availableWidth - buttonWidth - style.ItemSpacing.x - edgeInset
++                : (std::max)(availableWidth - edgeInset, 1.0f);
++            UIComponents::InputText("Sprach-Alias", &m_currentKeybind.voiceAliases[i], "Z.B. Zeige Statistik", inputWidth);
++            if (fitsOnOneLine) ImGui::SameLine();
+             const bool remove = UIComponents::GhostButton("Entfernen");
+             ImGui::PopID();
+             if (remove) m_currentKeybind.voiceAliases.erase(m_currentKeybind.voiceAliases.begin() + i);
+diff --git a/src/Main.cpp b/src/Main.cpp
+index 9d9a45e..2feacb9 100644
+--- a/src/Main.cpp
++++ b/src/Main.cpp
+@@ -693,6 +693,7 @@ public:
+             if (held && !g_voice.micHeld && !g_voice.pressed && !g_voice.waiting) {
+                 if (!EnsureVoiceEngine()) return;
+                 g_voice.micTest = g_voice.micHeld = true;
++                g_voice.recognized.clear(); g_voice.bind.clear(); g_voice.level = 0.0f;
+                 g_voice.generation = g_voice.engine->StartListening({"eins", "zwei", "drei"}, settingsManager_.Get().voice_mic_id);
+                 g_voice.status = "Mikrofontest läuft ...";
+             } else if (!held && g_voice.micHeld) {
+@@ -1648,7 +1649,9 @@ void Keybinder::UpdateVoice() {
+             if (event.type == keybinder::VoiceEvent::Type::Level) { g_voice.level = event.level; continue; }
+             if (event.type == keybinder::VoiceEvent::Type::Listening) { g_voice.status = "Höre zu ..."; continue; }
+             if (event.type == keybinder::VoiceEvent::Type::PhraseReady) {
+-                if (g_voice.pressed && event.confidence >= settings.voice_confidence) g_voice.status = "Erkannt – Taste loslassen.";
++                if (g_voice.pressed) g_voice.status = event.confidence >= settings.voice_confidence
++                    ? "Erkannt – Taste loslassen."
++                    : "Sicherheit zu niedrig – Taste loslassen.";
+                 continue;
+             }
+             if (event.type == keybinder::VoiceEvent::Type::Error) {
+@@ -1677,6 +1680,7 @@ void Keybinder::UpdateVoice() {
+                 && event.confidence >= settings.voice_confidence && available && identity == g_voice.session
+                 ? keybindManager_.FindUniqueVoiceBind(event.text) : nullptr;
+             int dispatchMatches = 0;
++            bool bindAccepted = false;
+             std::string target, offence;
+             if (event.type == keybinder::VoiceEvent::Type::Recognized && event.confidence >= settings.voice_confidence
+                 && available && identity == g_voice.session && dispatchAllowed
+@@ -1692,7 +1696,15 @@ void Keybinder::UpdateVoice() {
+                     }
+                 }
+             }
+-            if (bind && dispatchMatches) g_voice.status = "Sprachbefehl ist mehrdeutig.";
++            const bool wantedPhrase = event.text.size() > 7 && EqualVoiceText(event.text.substr(0, 6), "Wanted") && event.text[6] == ' ';
++            if (event.type != keybinder::VoiceEvent::Type::Recognized)
++                g_voice.status = event.ambiguous ? "Mehrere Sprachbefehle erkannt. Bitte nur einen sprechen."
++                    : "Sprachbefehl nicht erkannt. Bitte erneut versuchen.";
++            else if (event.confidence < settings.voice_confidence)
++                g_voice.status = "Erkennungssicherheit zu niedrig. Einstellung unter Sprachsteuerung prüfen.";
++            else if (!available || identity != g_voice.session)
++                g_voice.status = "Sprachbefehl abgebrochen: Spielstatus hat sich geändert.";
++            else if (bind && dispatchMatches) g_voice.status = "Sprachbefehl ist mehrdeutig.";
+             else if (dispatchMatches == 1) {
+                 std::string error;
+                 if (settings.voice_test_mode) g_voice.status = "Test erkannt; keine Wanted-Vergabe vorbereitet.";
+@@ -1706,12 +1718,16 @@ void Keybinder::UpdateVoice() {
+                     if (settings.voice_dispatch_tts_enabled) g_voice.engine->Speak("Warte auf Bestätigung.", settings.voice_dispatch_volume, settings.voice_speaker_id, settings.voice_dispatch_radio_filter);
+                 } else g_voice.status = error;
+             }
+-            else if (!bind || dispatchMatches > 1) g_voice.status = "Sprachbefehl nicht eindeutig erkannt.";
++            else if (dispatchMatches > 1) g_voice.status = "Spieler oder Tatbestand ist nicht eindeutig.";
++            else if (!bind && wantedPhrase && !dispatchAllowed) g_voice.status = "SAPD-Funk ist nicht verfügbar oder nicht aktiviert.";
++            else if (!bind && wantedPhrase) g_voice.status = "Spieler oder Tatbestand nicht gefunden. Bitte erneut sprechen.";
++            else if (!bind) g_voice.status = "Kein eindeutig freigegebener Bind für diesen Sprachbefehl.";
+             else if (!keybinder::AreVoiceActionsAllowed(bind->actions))
+                 g_voice.status = "Dieser Bind enthält Aktionen, die per Sprache nicht unterstützt werden.";
+             else if (executor_.IsExecuting()) g_voice.status = "Ein anderer Bind läuft bereits.";
+             else {
+                 g_voice.bind = bind->name;
++                bindAccepted = true;
+                 if (settings.voice_test_mode) g_voice.status = "Test erkannt; keine Aktion ausgeführt.";
+                 else { executor_.Execute(bind->actions); g_voice.status = "Sprachbefehl ausgeführt."; }
+             }
+@@ -1726,7 +1742,7 @@ void Keybinder::UpdateVoice() {
+             }
+             if (settings.voice_tts_enabled && dispatchMatches == 0) g_voice.engine->Speak(g_voice.status, settings.voice_tts_volume, settings.voice_speaker_id);
+             if (dispatchMatches == 0 && settings.voice_sounds_enabled)
+-                g_voice.engine->PlaySignal(bind ? keybinder::VoiceSignal::Confirm : keybinder::VoiceSignal::Error, settings.voice_tts_volume);
++                g_voice.engine->PlaySignal(bindAccepted ? keybinder::VoiceSignal::Confirm : keybinder::VoiceSignal::Error, settings.voice_tts_volume);
+         }
+     }
+     mainWindowUI_.SetVoiceStatus(g_voice.status, g_voice.recognized, g_voice.bind, g_voice.level);
+diff --git a/src/MainWindowUI.cpp b/src/MainWindowUI.cpp
+index 165e9f5..82490ee 100644
+--- a/src/MainWindowUI.cpp
++++ b/src/MainWindowUI.cpp
+@@ -261,7 +261,7 @@ constexpr std::array<SidebarNavItem, 8> kSidebarNavItems = {{
+     { NavCategory::Mods, "Mods", kIconAppearance },
+     { NavCategory::Online, "Online", kIconOnline },
+     { NavCategory::Voice, "Sprachsteuerung", kIconKeyboard },
+-    { NavCategory::VoiceDispatch, "SAPD Voice Dispatch", kIconOnline },
++    { NavCategory::VoiceDispatch, "SAPD-Funk", kIconOnline },
+     { NavCategory::Settings, "Einstellungen", kIconSettings },
+     { NavCategory::Help, "Hilfe", kIconHelp },
+ }};
+diff --git a/src/VoiceEngine.cpp b/src/VoiceEngine.cpp
+index aea9fba..47464c1 100644
+--- a/src/VoiceEngine.cpp
++++ b/src/VoiceEngine.cpp
+@@ -388,6 +388,7 @@ struct VoiceEngine::Impl {
+         std::uint64_t active = 0;
+         std::uint64_t startingGeneration = 0;
+         std::string recognition;
++        std::wstring recognitionWide;
+         int confidence = -2, recognizedCount = 0;
+         bool recognitionAmbiguous = false, alternativesReported = false;
+         bool streamEnded = false;
+@@ -417,18 +418,30 @@ struct VoiceEngine::Impl {
+                     SPPHRASE* parsed = nullptr;
+                     if (SUCCEEDED(result->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &text, nullptr)) && text
+                         && SUCCEEDED(result->GetPhrase(&parsed)) && parsed) {
+-                        ++recognizedCount;
+-                        recognition = Utf8(text);
+-                        confidence = parsed->Rule.Confidence;
++                        if (recognizedCount == 0) {
++                            ++recognizedCount;
++                            recognitionWide = text;
++                            recognition = Utf8(text);
++                            confidence = parsed->Rule.Confidence;
++                        } else if (!VoiceSamePhrase(recognitionWide, text)) {
++                            // Two distinct completed phrases in one PTT session
++                            // are genuinely ambiguous; do not execute either.
++                            ++recognizedCount;
++                            recognitionAmbiguous = true;
++                        } else {
++                            // Repeated reports of the same completed phrase do
++                            // not constitute two different voice commands.
++                            confidence = (std::min)(confidence, static_cast<int>(parsed->Rule.Confidence));
++                        }
+                         constexpr ULONG kMaxAlternates = 8;
+                         ISpPhraseAlt* alternatives[kMaxAlternates]{};
+                         ULONG returned = 0;
+                         const HRESULT alternateResult = result->GetAlternates(parsed->Rule.ulFirstElement,
+                             parsed->Rule.ulCountOfElements, kMaxAlternates, alternatives, &returned);
+                         alternativesReported = SUCCEEDED(alternateResult) && returned > 0;
+-                        // SAPI returns alternatives in likelihood order. If a
+-                        // different phrase has equal or higher confidence,
+-                        // accepting the winner could trigger the wrong action.
++                        // SAPI orders alternatives by likelihood. Its three
++                        // coarse confidence categories alone cannot establish
++                        // that two alternatives have identical scores.
+                         if (SUCCEEDED(alternateResult)) for (ULONG i = 0; i < (std::min)(returned, kMaxAlternates); ++i) {
+                             wchar_t* candidate = nullptr;
+                             SPPHRASE* details = nullptr;
+@@ -437,7 +450,9 @@ struct VoiceEngine::Impl {
+                                     TRUE, &candidate, nullptr)) || !candidate
+                                 || FAILED(alternative->GetPhrase(&details)) || !details) {
+                                 recognitionAmbiguous = true; // malformed alternative: fail closed
+-                            } else if (VoiceAlternativeConflicts(text, confidence, candidate, details->Rule.Confidence)) {
++                            } else if (VoiceAlternativeConflicts(text, parsed->Rule.Confidence, candidate,
++                                    details->Rule.Confidence, true, parsed->Rule.SREngineConfidence,
++                                    details->Rule.SREngineConfidence)) {
+                                 recognitionAmbiguous = true;
+                             }
+                             CoTaskMemFree(candidate);
+@@ -578,7 +593,7 @@ struct VoiceEngine::Impl {
+             }
+             if (start && StillHeld(next.generation)) {
+                 close();
+-                recognition.clear(); confidence = -2; recognizedCount = 0; streamEnded = false;
++                recognition.clear(); recognitionWide.clear(); confidence = -2; recognizedCount = 0; streamEnded = false;
+                 recognitionAmbiguous = alternativesReported = false;
+                 // Do not open the microphone until any own TTS playback has
+                 // actually stopped; a bounded wait stays on the worker.
+diff --git a/tests/KeybindTests.cpp b/tests/KeybindTests.cpp
+index 5010627..eec3863 100644
+--- a/tests/KeybindTests.cpp
++++ b/tests/KeybindTests.cpp
+@@ -30,6 +30,7 @@ int RunStatsDialogRPCAdapterTests();
+ int RunSpeedTicketFlowTests();
+ int RunVoiceDispatchFlowTests();
+ int RunVoiceEngineTests();
++int RunVoiceSapiStreamTests();
+ int RunVoiceRadioFilterTests();
+ int RunWeaponIconManagerTests();
+ int RunWeaponIconSettingsTests();
+@@ -125,6 +126,7 @@ int main(int argc, char** argv) {
+         + run_suite("Running SpeedTicketFlowTests...", RunSpeedTicketFlowTests)
+         + run_suite("Running VoiceDispatchFlowTests...", RunVoiceDispatchFlowTests)
+         + run_suite("Running VoiceEngineTests...", RunVoiceEngineTests)
++        + run_suite("Running VoiceSapiStreamTests...", RunVoiceSapiStreamTests)
+         + run_suite("Running VoiceRadioFilterTests...", RunVoiceRadioFilterTests)
+         + run_suite("Running WeaponIconManagerTests...", RunWeaponIconManagerTests)
+         + run_suite("Running WeaponIconSettingsTests...", RunWeaponIconSettingsTests)
+diff --git a/tests/VoiceEngineTests.cpp b/tests/VoiceEngineTests.cpp
+index cb7c6c4..224886a 100644
+--- a/tests/VoiceEngineTests.cpp
++++ b/tests/VoiceEngineTests.cpp
+@@ -12,12 +12,18 @@ int RunVoiceEngineTests() {
+     };
+     using keybinder::VoiceAlternativeConflicts;
+     check(!VoiceAlternativeConflicts(L" Statistik ", 0, L"STATISTIK", 0), "same phrase ignores case and outer spaces");
+-    check(VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0), "equally confident different phrase rejected");
++    check(!VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0), "coarse category equality without engine scores is not a measured tie");
++    check(VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0, true, 0.6f, 0.6f), "different phrases with equal real scores rejected");
++    check(VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0, true, 0.5f, 0.7f), "alternative with higher real score rejected");
++    check(!VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0, true, 0.7f, 0.5f), "ranked alternative with lower real score accepted");
+     check(VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 1), "more confident different phrase rejected");
+     check(!VoiceAlternativeConflicts(L"Statistik", 1, L"Inventar", 0), "lower confidence alternative does not override");
+     check(VoiceAlternativeConflicts(L"Statistik", 0, L"", -1), "empty malformed alternative rejected");
++    check(VoiceAlternativeConflicts(L"Statistik", 0, L" \t ", 0), "whitespace-only alternative rejected");
+     check(VoiceAlternativeConflicts(L"Statistik", 0, L"Inventar", 0, false), "unreadable alternative rejected");
+     check(VoiceAlternativeConflicts(L"Statistik", 2, L"Statistik", 0), "unknown confidence rejected");
++    check(keybinder::VoiceSamePhrase(L" Statistik ", L"STATISTIK"), "repeated same phrase does not conflict");
++    check(!keybinder::VoiceSamePhrase(L"Statistik", L"Inventar"), "distinct consecutive phrases conflict");
+     keybinder::VoiceEngine engine;
+     keybinder::VoiceEvent event;
+     check(!engine.PollEvent(event), "no events before a request");
+diff --git a/tests/VoiceSapiStreamTests.cpp b/tests/VoiceSapiStreamTests.cpp
+new file mode 100644
+index 0000000..0a4df3f
+--- /dev/null
++++ b/tests/VoiceSapiStreamTests.cpp
+@@ -0,0 +1,165 @@
++#include <windows.h>
++#include <sapi.h>
++#include <wrl/client.h>
++#include <cstdio>
++#include <cwchar>
++
++// Integration test for the locally installed German desktop SAPI engines.
++// The only audio input and output are explicit COM memory streams: this test
++// never selects a microphone, speaker, network service, or audio file.
++namespace {
++using Microsoft::WRL::ComPtr;
++
++bool TokenValueEquals(ISpDataKey* key, const wchar_t* name, const wchar_t* expected) {
++    wchar_t* value = nullptr;
++    const bool match = key && SUCCEEDED(key->GetStringValue(name, &value)) && value
++        && CompareStringOrdinal(value, -1, expected, -1, TRUE) == CSTR_EQUAL;
++    CoTaskMemFree(value);
++    return match;
++}
++
++HRESULT FindDesktopToken(const wchar_t* categoryId, bool recognition, ISpObjectToken** output) {
++    *output = nullptr;
++    ComPtr<ISpObjectTokenCategory> category;
++    ComPtr<IEnumSpObjectTokens> tokens;
++    HRESULT hr = CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_INPROC_SERVER,
++        IID_PPV_ARGS(category.GetAddressOf()));
++    if (SUCCEEDED(hr)) hr = category->SetId(categoryId, FALSE);
++    if (SUCCEEDED(hr)) hr = category->EnumTokens(L"Language=407;Vendor=Microsoft", nullptr, tokens.GetAddressOf());
++    if (FAILED(hr)) return hr;
++    for (unsigned i = 0; i < 100; ++i) {
++        ComPtr<ISpObjectToken> token;
++        ULONG fetched = 0;
++        if (tokens->Next(1, token.GetAddressOf(), &fetched) != S_OK || fetched != 1) break;
++        wchar_t* id = nullptr;
++        const bool gotId = SUCCEEDED(token->GetId(&id)) && id;
++        const wchar_t* name = gotId ? std::wcsrchr(id, L'\\') : nullptr;
++        name = name ? name + 1 : id;
++        const wchar_t* prefix = recognition ? L"MS-1031-80-DESK" : L"TTS_MS_DE-DE_";
++        const auto prefixLength = std::wcslen(prefix);
++        const bool matches = name && std::wcslen(name) >= prefixLength
++            && CompareStringOrdinal(name, static_cast<int>(prefixLength), prefix, static_cast<int>(prefixLength), TRUE) == CSTR_EQUAL
++            && (!recognition || std::wcslen(name) == prefixLength);
++        CoTaskMemFree(id);
++        ComPtr<ISpDataKey> attrs;
++        if (matches && SUCCEEDED(token->OpenKey(L"Attributes", attrs.GetAddressOf()))
++            && TokenValueEquals(attrs.Get(), L"Vendor", L"Microsoft") && TokenValueEquals(attrs.Get(), L"Language", L"407")
++            && TokenValueEquals(token.Get(), L"CLSID", recognition ? L"{DAC9F469-0C67-4643-9258-87EC128C5941}"
++                : L"{179F3D56-1B0B-42B2-A962-59B7EF59FE1B}")) {
++            *output = token.Detach(); return S_OK;
++        }
++    }
++    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
++}
++
++void ClearEvent(SPEVENT& event) {
++    if (event.elParamType == SPET_LPARAM_IS_POINTER || event.elParamType == SPET_LPARAM_IS_STRING)
++        CoTaskMemFree(reinterpret_cast<void*>(event.lParam));
++    else if ((event.elParamType == SPET_LPARAM_IS_TOKEN || event.elParamType == SPET_LPARAM_IS_OBJECT) && event.lParam)
++        reinterpret_cast<IUnknown*>(event.lParam)->Release();
++}
++
++HRESULT RunPhrase(ISpObjectToken* voiceToken, ISpObjectToken* recognizerToken, const wchar_t* phrase,
++                  bool& matched, int& recognitionCount) {
++    matched = false; recognitionCount = 0;
++    ComPtr<IStream> memory;
++    ComPtr<ISpStream> stream;
++    ComPtr<ISpVoice> voice;
++    ComPtr<ISpRecognizer> recognizer;
++    ComPtr<ISpRecoContext> context;
++    ComPtr<ISpRecoGrammar> grammar;
++    WAVEFORMATEX format{};
++    format.wFormatTag = WAVE_FORMAT_PCM; format.nChannels = 1; format.nSamplesPerSec = 22050;
++    format.wBitsPerSample = 16; format.nBlockAlign = 2; format.nAvgBytesPerSec = 44100;
++    HRESULT hr = CreateStreamOnHGlobal(nullptr, TRUE, memory.GetAddressOf());
++    if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(stream.GetAddressOf()));
++    if (SUCCEEDED(hr)) hr = stream->SetBaseStream(memory.Get(), SPDFID_WaveFormatEx, &format);
++    if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(voice.GetAddressOf()));
++    if (SUCCEEDED(hr)) hr = voice->SetVoice(voiceToken);
++    if (SUCCEEDED(hr)) hr = voice->SetOutput(stream.Get(), FALSE);
++    // Silence helps the speech recognizer establish start and end boundaries.
++    char silence[22050]{};
++    ULONG written = 0;
++    if (SUCCEEDED(hr)) hr = stream->Write(silence, sizeof(silence), &written);
++    if (SUCCEEDED(hr) && written != sizeof(silence)) hr = E_FAIL;
++    if (SUCCEEDED(hr)) hr = voice->Speak(phrase, SPF_DEFAULT, nullptr);
++    if (SUCCEEDED(hr)) hr = stream->Write(silence, sizeof(silence), &written);
++    if (SUCCEEDED(hr) && written != sizeof(silence)) hr = E_FAIL;
++    LARGE_INTEGER start{};
++    if (SUCCEEDED(hr)) hr = stream->Seek(start, STREAM_SEEK_SET, nullptr);
++
++    if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_SpInprocRecognizer, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(recognizer.GetAddressOf()));
++    if (SUCCEEDED(hr)) hr = recognizer->SetRecognizer(recognizerToken);
++    if (SUCCEEDED(hr)) hr = recognizer->CreateRecoContext(context.GetAddressOf());
++    if (SUCCEEDED(hr)) hr = context->SetNotifyWin32Event();
++    if (SUCCEEDED(hr)) hr = context->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM),
++                                                   SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM));
++    if (SUCCEEDED(hr)) hr = context->CreateGrammar(1, grammar.GetAddressOf());
++    SPSTATEHANDLE root = nullptr, targets = nullptr, offences = nullptr;
++    if (SUCCEEDED(hr)) hr = grammar->GetRule(L"VoiceCommands", 1, SPRAF_TopLevel | SPRAF_Active | SPRAF_Dynamic, TRUE, &root);
++    if (SUCCEEDED(hr)) hr = grammar->AddWordTransition(root, nullptr, L"Statistik", L" ", SPWT_LEXICAL, 1.0f, nullptr);
++    if (SUCCEEDED(hr)) hr = grammar->CreateNewState(root, &targets);
++    if (SUCCEEDED(hr)) hr = grammar->CreateNewState(root, &offences);
++    if (SUCCEEDED(hr)) hr = grammar->AddWordTransition(root, targets, L"Wanted", L" ", SPWT_LEXICAL, 1.0f, nullptr);
++    if (SUCCEEDED(hr)) hr = grammar->AddWordTransition(targets, offences, L"3", L" ", SPWT_LEXICAL, 1.0f, nullptr);
++    if (SUCCEEDED(hr)) hr = grammar->AddWordTransition(offences, nullptr, L"Beleidigung", L" ", SPWT_LEXICAL, 1.0f, nullptr);
++    if (SUCCEEDED(hr)) hr = grammar->Commit(0);
++    if (SUCCEEDED(hr)) hr = grammar->SetRuleState(L"VoiceCommands", nullptr, SPRS_ACTIVE);
++    if (SUCCEEDED(hr)) hr = recognizer->SetInput(stream.Get(), TRUE);
++    if (SUCCEEDED(hr)) hr = recognizer->SetRecoState(SPRST_ACTIVE_ALWAYS);
++    const ULONGLONG deadline = GetTickCount64() + 10000;
++    bool ended = false;
++    while (SUCCEEDED(hr) && !ended && GetTickCount64() < deadline) {
++        const HRESULT wait = context->WaitForNotifyEvent(200);
++        if (FAILED(wait)) { hr = wait; break; }
++        SPEVENT event{}; ULONG fetched = 0;
++        while (context->GetEvents(1, &event, &fetched) == S_OK && fetched == 1) {
++            if (event.eEventId == SPEI_END_SR_STREAM) ended = true;
++            if (event.eEventId == SPEI_RECOGNITION && event.lParam) {
++                auto* result = reinterpret_cast<ISpRecoResult*>(event.lParam);
++                wchar_t* text = nullptr;
++                if (SUCCEEDED(result->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &text, nullptr)) && text) {
++                    ++recognitionCount;
++                    matched = matched || CompareStringOrdinal(text, -1, phrase, -1, TRUE) == CSTR_EQUAL;
++                }
++                CoTaskMemFree(text);
++            }
++            ClearEvent(event); event = {}; fetched = 0;
++        }
++    }
++    if (SUCCEEDED(hr) && !ended) hr = HRESULT_FROM_WIN32(WAIT_TIMEOUT);
++    if (recognizer) recognizer->SetRecoState(SPRST_INACTIVE_WITH_PURGE);
++    return hr;
++}
++}
++
++int RunVoiceSapiStreamTests() {
++    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++    const bool uninitialize = SUCCEEDED(init);
++    if (FAILED(init) && init != RPC_E_CHANGED_MODE) {
++        std::printf("VoiceSapiStreamTests: SKIPPED (COM unavailable: 0x%08lx)\n", static_cast<unsigned long>(init)); return 0;
++    }
++    int failures = 0;
++    {
++        ComPtr<ISpObjectToken> voice, recognizer;
++        const HRESULT voiceHr = FindDesktopToken(SPCAT_VOICES, false, voice.GetAddressOf());
++        const HRESULT recognitionHr = FindDesktopToken(SPCAT_RECOGNIZERS, true, recognizer.GetAddressOf());
++        if (FAILED(voiceHr) || FAILED(recognitionHr)) {
++            std::printf("VoiceSapiStreamTests: SKIPPED (German 32-bit desktop SAPI voice or recognizer unavailable)\n");
++        } else {
++            const wchar_t* phrases[] = {L"Statistik", L"Wanted 3 Beleidigung"};
++            for (const auto* phrase : phrases) {
++                bool matched = false; int count = 0;
++                const HRESULT hr = RunPhrase(voice.Get(), recognizer.Get(), phrase, matched, count);
++                if (FAILED(hr) || !matched || count != 1) {
++                    ++failures;
++                    std::printf("[FAIL] VoiceSapiStream: phrase=%ls hr=0x%08lx results=%d matched=%d\n",
++                        phrase, static_cast<unsigned long>(hr), count, matched ? 1 : 0);
++                }
++            }
++            std::printf("VoiceSapiStreamTests: 2 checks, %d failures\n", failures);
++        }
++    }
++    if (uninitialize) CoUninitialize();
++    return failures;
++}
+diff --git a/tools/export_voice_hotfix1.bat b/tools/export_voice_hotfix1.bat
+new file mode 100644
+index 0000000..90fc879
+--- /dev/null
++++ b/tools/export_voice_hotfix1.bat
+@@ -0,0 +1,13 @@
++@echo off
++setlocal
++pushd "%~dp0.." || exit /b 2
++if not defined NLBINDER_PYTHON set "NLBINDER_PYTHON=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
++if /i "%~1"=="prepare" goto run
++if /i "%~1"=="export" goto run
++popd
++exit /b 2
++:run
++"%NLBINDER_PYTHON%" "%~dp0export_voice_hotfix1.py" %1
++set "NLBINDER_RESULT=%ERRORLEVEL%"
++popd
++exit /b %NLBINDER_RESULT%
+diff --git a/tools/export_voice_hotfix1.py b/tools/export_voice_hotfix1.py
+new file mode 100644
+index 0000000..3937695
+--- /dev/null
++++ b/tools/export_voice_hotfix1.py
+@@ -0,0 +1,213 @@
++"""Prepare and export a separately named, verified v0.1.4 Voice Hotfix 1 bundle.
++
++Run `prepare` before the final test and build, then `export` after both pass.
++The source snapshot is checked again before and after the copy. Existing
++Desktop folders, Git history, previous releases, and the GTA installation are
++never changed. The publication repository is read only.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path, PurePosixPath
++import re
++import shutil
++import struct
++import subprocess
++import time
++
++ROOT = Path(__file__).resolve().parents[1]
++REPO = ROOT / "build/github-publication/repository"
++CHECKPOINT = ROOT / "build/voice-hotfix1-release-source.json"
++TEST_LOG = ROOT / "build/revision31-tests.log"
++BUILD_LOG = ROOT / "build/revision31-build.log"
++ASI = ROOT / "build/Release/NLBinder.asi"
++DIRECTORIES = {"browser", "docs", "include", "res", "src", "tests", "third_party", "tools"}
++TOP_FILES = {".gitignore", ".gitattributes", "Keybinder.rc", "Keybinder.sln", "Keybinder.vcxproj"}
++SCAN_DIRECTORIES = ("browser", "docs", "res", "src", "tests", "tools")
++SKIP_PARTS = {".git", ".vs", ".aws", ".agents", ".codex", ".claude", ".idea", "__pycache__",
++              "build", "output", "debug", "release", "obj", "cmakefiles", ".venv", "venv"}
++SKIP_NAMES = {"keybinder.json", "jobs_data.json", "imgui.ini", "gps.xml", "sprays.xml", ".env",
++              ".git-credentials", "credentials", "id_rsa", "id_ed25519", "nul"}
++SKIP_SUFFIXES = {".obj", ".pdb", ".ilk", ".exp", ".log", ".pyc", ".suo", ".user", ".o", ".asi", ".exe", ".dll"}
++TOKEN = re.compile(rb"(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)")
++# This already published third-party Linux executable embeds isolated OpenSSL
++# PEM header strings, not key material. Exempt only its exact reviewed bytes;
++# any change to the executable is scanned normally, as are all other files.
++KNOWN_BINARY_MARKERS = {
++    "include/plugin-sdk/tools/premake/linux-clang-example/premake5":
++        "2921a59e267bce1f3e5208b8e04881c94dc23f4849adf0d830875ded23634b1f",
++}
++
++
++def require(condition, message):
++    if not condition:
++        raise ValueError(message)
++
++
++def sha(path):
++    with path.open("rb") as stream:
++        return hashlib.file_digest(stream, "sha256").hexdigest()
++
++
++def allowed(name):
++    path = PurePosixPath(name)
++    return bool(path.parts) and not path.is_absolute() and ".." not in path.parts and not (
++        "\\" in name or ":" in name or any(part.lower() in SKIP_PARTS for part in path.parts[:-1])
++        or path.name.lower() in SKIP_NAMES or path.suffix.lower() in SKIP_SUFFIXES)
++
++
++def is_link(path):
++    try:
++        attributes = getattr(path.lstat(), "st_file_attributes", 0)
++        return path.is_symlink() or bool(attributes & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
++    except FileNotFoundError:
++        return False
++
++
++def source_for(name):
++    # Prior generated comparisons belong to the previously published review
++    # history.  The workspace can contain older copies: never replace the
++    # published versions with those stale files.  New Voice comparisons are
++    # generated independently against the staged index during publication.
++    historical = re.fullmatch(r"docs/review/(?:REVISION\d+-DIFFSTAT\.txt|revision\d+-changes\.patch)", name)
++    historical = historical or name in {
++        "docs/review/DIFFSTAT.txt", "docs/review/first-party-changes.patch",
++        "docs/review/SOURCE-COMPARISON.json", "docs/review/DATEIVERGLEICH.md",
++        "docs/review/VOICE-CUMULATIVE-DIFFSTAT.txt", "docs/review/voice-cumulative-changes.patch",
++        "docs/review/VOICE-SINCE-v0.1.3-DIFFSTAT.txt", "docs/review/voice-since-v0.1.3-changes.patch",
++    }
++    published = REPO / name
++    if historical and published.is_file():
++        return published
++    return ROOT / name
++
++
++def files_to_include():
++    require(REPO.is_dir(), "Die vorhandene Veröffentlichungskopie fehlt")
++    raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO)
++    names = set()
++    for data in raw.split(b"\0"):
++        if not data:
++            continue
++        name = data.decode("utf-8")
++        path = PurePosixPath(name)
++        if (path.parts[0] in DIRECTORIES or name in TOP_FILES) and allowed(name):
++            if source_for(name).is_file():
++                names.add(name)
++    # New first-party files created after the previous commit have no Git blob
++    # yet. Dependency trees use the reviewed tracked list above.
++    for directory in SCAN_DIRECTORIES:
++        for parent, dirs, filenames in os.walk(ROOT / directory, followlinks=False):
++            parent = Path(parent)
++            require(not is_link(parent), "Umgeleitetes Quellverzeichnis: " + str(parent))
++            dirs[:] = [item for item in dirs if item.lower() not in SKIP_PARTS]
++            for item in dirs:
++                require(not is_link(parent / item), "Umgeleitetes Quellverzeichnis: " + str(parent / item))
++            for item in filenames:
++                source = parent / item
++                name = source.relative_to(ROOT).as_posix()
++                if allowed(name):
++                    names.add(name)
++    for source in (ROOT / "include").glob("*.h"):
++        names.add(source.relative_to(ROOT).as_posix())
++    names.update(TOP_FILES)
++    required = {"src/Main.cpp", "src/VoiceEngine.cpp", "include/VoiceEngine.h",
++                "src/VoiceDispatchFlow.cpp", "src/VoiceDispatchBridge.cpp", "include/VoiceDispatchFlow.h",
++                "include/VoiceWantedCatalog.h", "include/VoiceConfirmationLatch.h",
++                "include/VoiceRecognitionPolicy.h", "include/VoiceRadioFilter.h", "src/VoiceRadioFilter.cpp",
++                "include/VoiceActionPolicy.h",
++                "tests/VoiceRadioFilterTests.cpp",
++                "tests/VoiceDispatchFlowTests.cpp", "tests/VoiceEngineTests.cpp",
++                "src/KeybindManager.cpp", "src/MainWindowUI.cpp", "src/SettingsManager.cpp"}
++    require(required <= names, "Voice-Quellen fehlen: " + ", ".join(sorted(required - names)))
++    folded = set()
++    result = {}
++    for name in sorted(names):
++        require(allowed(name), "Nicht zulässiger Quellpfad: " + name)
++        source = source_for(name)
++        require(source.is_file() and not is_link(source) and source.resolve().is_relative_to(ROOT.resolve()),
++                "Quelldatei fehlt oder ist umgeleitet: " + name)
++        require(name.casefold() not in folded, "Windows-Dateinamenkollision: " + name)
++        folded.add(name.casefold())
++        require(source.stat().st_size < 90 * 1024 * 1024, "Unerwartet große Quelldatei: " + name)
++        if source.stat().st_size < 4 * 1024 * 1024:
++            data = source.read_bytes()
++            exempt = KNOWN_BINARY_MARKERS.get(name) == hashlib.sha256(data).hexdigest()
++            require(exempt or not TOKEN.search(data), "Mögliches Zugangstoken in: " + name)
++        result[name] = sha(source)
++    return result
++
++
++def prepare():
++    sources = files_to_include()
++    proof = {"created_ns": time.time_ns(), "source_count": len(sources), "files": sources}
++    CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
++    CHECKPOINT.write_text(json.dumps(proof, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
++    print(f"Quellstand vor Abschlussprüfungen gesichert: {len(sources)} Dateien")
++    print("Jetzt Gesamttests und Release-Build ausführen; danach export aufrufen.")
++
++
++def verify_binary():
++    data = ASI.read_bytes()
++    require(len(data) > 1024 and data[:2] == b"MZ", "ASI ist keine Windows-DLL")
++    pe = struct.unpack_from("<I", data, 0x3c)[0]
++    require(pe + 24 <= len(data) and data[pe:pe + 4] == b"PE\0\0", "Ungültiger PE-Header")
++    machine, _, _, _, _, optional_size, flags = struct.unpack_from("<HHIIIHH", data, pe + 4)
++    require(machine == 0x14c and flags & 0x2000 and optional_size >= 2
++            and struct.unpack_from("<H", data, pe + 24)[0] == 0x10b, "ASI muss eine 32-Bit-DLL sein")
++    require(b"NLBinder v.0.1.4 by perkys & edited by KOBiRO" in data, "Versions-/Credittext fehlt")
++    return data
++
++
++def export():
++    require(CHECKPOINT.is_file(), "Zuerst prepare vor den abschließenden Prüfungen ausführen")
++    proof = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
++    expected = proof["files"]
++    require(files_to_include() == expected, "Der Quellstand hat sich nach prepare geändert; erneut vorbereiten und prüfen")
++    for path in (TEST_LOG, BUILD_LOG, ASI):
++        require(path.is_file() and path.stat().st_mtime_ns >= proof["created_ns"], "Prüfung/Build fehlt oder ist älter als prepare: " + path.name)
++    test = TEST_LOG.read_text(encoding="utf-8-sig", errors="replace")
++    build = BUILD_LOG.read_text(encoding="utf-8-sig", errors="replace")
++    require(re.search(r"(?m)^Test exit code: 0\s*$", test) and "[FAIL]" not in test, "Gesamttests nicht erfolgreich")
++    for suite in ("VoiceEngine", "VoiceDispatchFlow", "VoiceRadioFilter", "StartupStatsSync", "WantedListTracker"):
++        require(re.search(re.escape(suite) + r"Tests: \d+ checks, 0 failures", test), "Voice-/Regressionstest fehlt: " + suite)
++    require("RELEASE_BUILD_EXIT_CODE=0" in build, "Release-Build nicht erfolgreich")
++    binary = verify_binary()
++    desktop = (Path.home() / "Desktop").resolve(strict=True)
++    require(ROOT.parent.resolve(strict=True) == desktop, "Unerwarteter Desktop-Pfad")
++    target = desktop / "NLBinder-v0.1.4-Voice-Hotfix1"
++    require(not target.exists() and not is_link(target) and target.resolve().parent == desktop,
++            "Der neue Desktop-Ordner existiert bereits oder ist umgeleitet")
++    doc = (ROOT / "docs/NLBinder-0.1.4-VOICE-HOTFIX1-DE.md").read_text(encoding="utf-8")
++    old_history = (REPO / "docs/CHANGELOG-GESAMT.txt").read_text(encoding="utf-8-sig")
++    target.mkdir()
++    for name, digest in expected.items():
++        destination = target / "Quellcode" / name
++        destination.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(source_for(name), destination)
++        require(sha(destination) == digest, "Exportierte Datei weicht ab: " + name)
++    (target / "NLBinder.asi").write_bytes(binary)
++    (target / "LIESMICH-VOICE.txt").write_text(doc, encoding="utf-8-sig")
++    (target / "CHANGELOG-GESAMT.txt").write_text(old_history.rstrip() + "\n\n" + (ROOT / "docs/FORUM-CHANGELOG-v0.1.4-VOICE-HOTFIX1.txt").read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
++    shutil.copyfile(ROOT / "docs/FORUM-CHANGELOG-v0.1.4-VOICE-HOTFIX1.txt", target / "FORUM-CHANGELOG.txt")
++    for name in ("FORUM-INSTALLATION-DE.md", "FORUM-DATEILISTE.txt"):
++        shutil.copyfile(ROOT / "docs" / name, target / name)
++    require(files_to_include() == expected, "Quellstand während des Exports geändert; Paket nicht verwenden")
++    report = {"revision": "v0.1.4-Voice-Hotfix1", "asi_sha256": hashlib.sha256(binary).hexdigest(),
++              "source_count": len(expected), "sources": expected, "full_tests_passed": True,
++              "tests_sha256": sha(TEST_LOG), "build_sha256": sha(BUILD_LOG),
++              "gta_live_test_performed": False, "speech_live_test_performed": False}
++    (target / "PRUEFBERICHT-VOICE.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
++    print("Export erstellt: " + str(target))
++    print("ASI SHA-256: " + report["asi_sha256"])
++    print("Source-Dateien mit Hash geprüft: " + str(len(expected)))
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("mode", choices=("prepare", "export"))
++    command = parser.parse_args().mode
++    prepare() if command == "prepare" else export()
+diff --git a/tools/publish_voice_hotfix1.bat b/tools/publish_voice_hotfix1.bat
+new file mode 100644
+index 0000000..01a5339
+--- /dev/null
++++ b/tools/publish_voice_hotfix1.bat
+@@ -0,0 +1,13 @@
++@echo off
++setlocal
++pushd "%~dp0.." || exit /b 2
++if not defined NLBINDER_PYTHON set "NLBINDER_PYTHON=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
++if /i "%~1"=="prepare" goto run
++if /i "%~1"=="publish" goto run
++popd
++exit /b 2
++:run
++"%NLBINDER_PYTHON%" "%~dp0publish_voice_hotfix1.py" %1
++set "NLBINDER_RESULT=%ERRORLEVEL%"
++popd
++exit /b %NLBINDER_RESULT%
+diff --git a/tools/publish_voice_hotfix1.py b/tools/publish_voice_hotfix1.py
+new file mode 100644
+index 0000000..be8f209
+--- /dev/null
++++ b/tools/publish_voice_hotfix1.py
+@@ -0,0 +1,324 @@
++"""Stage and publish the verified v0.1.4 Voice Hotfix 1 without rewriting history.
++
++Run only after export_voice_hotfix1.py has produced its verified Desktop bundle.
++`prepare` stages an inspectable change; `publish` checks that exact staged tree,
++the remote parent and the authenticated account, then pushes a new commit/tag and
++creates a new release. Existing tags, releases and files are never replaced.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path, PurePosixPath
++import re
++import shutil
++import subprocess
++import urllib.error
++import urllib.request
++import zipfile
++
++from export_voice_hotfix1 import allowed, files_to_include, is_link, sha
++
++ROOT = Path(__file__).resolve().parents[1]
++REPO = ROOT / "build/github-publication/repository"
++BUNDLE = Path.home() / "Desktop/NLBinder-v0.1.4-Voice-Hotfix1"
++PARENT = "c92e2c48ca231818dfc8445bec3c2b3495fcb0ce"
++URL = "https://github.com/Kobiro57/PerkysBinderChangelog"
++API = "https://api.github.com/repos/Kobiro57/PerkysBinderChangelog"
++TAG = "v0.1.4-voice-hotfix1"
++DEST = "dist/NLBinder-v0.1.4-voice-hotfix1"
++STATE = ROOT / "build/voice-hotfix1-github-prepared.json"
++PUBLISHED = ROOT / "build/voice-hotfix1-github-published.json"
++ARCHIVE = ROOT / "build/NLBinder-v0.1.4-voice-hotfix1.zip"
++ENV = dict(os.environ, GCM_INTERACTIVE="Never", GIT_TERMINAL_PROMPT="0")
++PROGRAM = ("src", "browser", "tests", "tools", "res", "include/*.h",
++           "Keybinder.rc", "Keybinder.vcxproj", "Keybinder.sln")
++BASELINE = "build-dependencies-baseline"
++COMPARISONS = {
++    "docs/review/VOICE-HOTFIX1-CUMULATIVE-DIFFSTAT.txt": (BASELINE, "--stat"),
++    "docs/review/voice-hotfix1-cumulative-changes.patch": (BASELINE, "--binary"),
++    "docs/review/VOICE-HOTFIX1-DIFFSTAT.txt": (PARENT, "--stat"),
++    "docs/review/voice-hotfix1-changes.patch": (PARENT, "--binary"),
++}
++
++
++def require(condition, message):
++    if not condition:
++        raise ValueError(message)
++
++
++def git(*args, data=None, check=True):
++    result = subprocess.run(["git", *args], cwd=REPO, input=data,
++                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV)
++    if check and result.returncode:
++        raise RuntimeError("Git fehlgeschlagen: " + " ".join(args[:2]) + ": "
++                           + result.stderr.decode("utf-8", "replace")[:1200])
++    return result
++
++
++def output(*args):
++    return git(*args).stdout.decode("utf-8").strip()
++
++
++def remote_refs():
++    raw = output("ls-remote", "--refs", "origin", "refs/heads/main", "refs/tags/" + TAG)
++    result = {}
++    for line in raw.splitlines():
++        oid, name = line.split("\t", 1)
++        require(re.fullmatch(r"[0-9a-f]{40}", oid), "Ungültige Remote-Referenz")
++        result[name] = oid
++    require("refs/heads/main" in result, "Remote-Hauptbranch nicht erreichbar")
++    return result
++
++
++def credentials():
++    result = git("credential", "fill", data=b"protocol=https\nhost=github.com\n\n")
++    fields = dict(line.split("=", 1) for line in result.stdout.decode("utf-8").splitlines() if "=" in line)
++    require(fields.get("password"), "GitHub-Anmeldung nicht verfügbar")
++    return fields["password"]
++
++
++def api(token, url, method="GET", data=None, mime="application/json"):
++    require(url.startswith(("https://api.github.com/", "https://uploads.github.com/repos/Kobiro57/PerkysBinderChangelog/")),
++            "Unerwartete GitHub-Adresse")
++    payload = json.dumps(data).encode("utf-8") if data is not None and mime == "application/json" else data
++    request = urllib.request.Request(url, data=payload, method=method, headers={
++        "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
++        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "NLBinder-voice-authorized-release",
++        "Content-Type": mime})
++    try:
++        with urllib.request.urlopen(request, timeout=300) as response:
++            return json.load(response)
++    except urllib.error.HTTPError as error:
++        raise RuntimeError("GitHub antwortete mit HTTP " + str(error.code) + " für " + url.split("?")[0]) from None
++
++
++def verify_bundle():
++    require(BUNDLE.is_dir() and not is_link(BUNDLE), "Geprüfter Voice-Desktopordner fehlt")
++    root = BUNDLE.resolve(strict=True)
++    require(root.parent == (Path.home() / "Desktop").resolve(strict=True), "Unerwarteter Desktop-Pfad")
++    report_file = root / "PRUEFBERICHT-VOICE.json"
++    report = json.loads(report_file.read_text(encoding="utf-8"))
++    checkpoint = json.loads((ROOT / "build/voice-hotfix1-release-source.json").read_text(encoding="utf-8"))
++    require(report.get("revision") == "v0.1.4-Voice-Hotfix1" and report.get("full_tests_passed") is True,
++            "Geprüfter Voice-Stand fehlt")
++    require(report.get("gta_live_test_performed") is False and report.get("speech_live_test_performed") is False,
++            "Der Prüfumfang weicht vom dokumentierten Stand ab")
++    sources = report.get("sources")
++    require(isinstance(sources, dict) and sources == checkpoint.get("files")
++            and report.get("source_count") == len(sources) and len(sources) > 4000,
++            "Quellmanifest unvollständig oder nicht passend zum Prüfstand")
++    require(files_to_include() == sources, "Aktueller Quellstand weicht vom geprüften Export ab")
++    for name, digest in sources.items():
++        require(isinstance(name, str) and allowed(name) and re.fullmatch(r"[0-9a-f]{64}", digest),
++                "Nicht zulässiger Manifest-Eintrag")
++        source = root / "Quellcode" / name
++        require(source.is_file() and not is_link(source) and source.resolve().is_relative_to(root)
++                and sha(source) == digest, "Exportierter Quellstand abweichend: " + name)
++    required = {"src/Main.cpp", "src/VoiceEngine.cpp", "include/VoiceEngine.h",
++                "src/VoiceDispatchBridge.cpp", "src/VoiceDispatchFlow.cpp", "include/VoiceConfirmationLatch.h",
++                "include/VoiceRecognitionPolicy.h", "include/VoiceRadioFilter.h", "src/VoiceRadioFilter.cpp",
++                "include/VoiceActionPolicy.h",
++                "tests/VoiceRadioFilterTests.cpp",
++                "docs/NLBinder-0.1.4-VOICE-HOTFIX1-DE.md", "docs/FORUM-CHANGELOG-v0.1.4-VOICE-HOTFIX1.txt"}
++    require(required <= sources.keys(), "Voice-Quellen/Dokumentation unvollständig")
++    asi = root / "NLBinder.asi"
++    require(asi.is_file() and not is_link(asi) and sha(asi) == report.get("asi_sha256")
++            and sha(asi) == sha(ROOT / "build/Release/NLBinder.asi"), "ASI unterscheidet sich vom geprüften Build")
++    for name in ("CHANGELOG-GESAMT.txt", "FORUM-CHANGELOG.txt", "LIESMICH-VOICE.txt"):
++        require((root / name).is_file() and not is_link(root / name), "Dokument fehlt: " + name)
++    require((root / "LIESMICH-VOICE.txt").read_text(encoding="utf-8-sig") ==
++            (root / "Quellcode/docs/NLBinder-0.1.4-VOICE-HOTFIX1-DE.md").read_text(encoding="utf-8"), "Voice-Anleitung weicht ab")
++    require((root / "FORUM-CHANGELOG.txt").read_bytes() ==
++            (root / "Quellcode/docs/FORUM-CHANGELOG-v0.1.4-VOICE-HOTFIX1.txt").read_bytes(), "Forumtext weicht ab")
++    return report
++
++
++def write(relative, data):
++    path = REPO / relative
++    require(path.resolve().is_relative_to(REPO.resolve()) and not is_link(path), "Ungültiger Veröffentlichungspfad: " + relative)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(data)
++
++
++def normalized(data):
++    # Git stores text with LF in this repository; binaries are not normalized.
++    return data if b"\0" in data[:8000] else data.replace(b"\r\n", b"\n")
++
++
++def comparison(reference, option):
++    # Only first-party program paths; review artefacts do not include
++    # themselves, generated release binaries or private runtime files.
++    changed = git("diff", "--cached", "--name-only", "-z", reference, "--", *PROGRAM).stdout
++    for raw in changed.split(b"\0"):
++        if raw:
++            name = raw.decode("utf-8")
++            require(allowed(name), "Nicht zulässiger Vergleichspfad: " + name)
++    result = git("diff", "--cached", option, reference, "--", *PROGRAM).stdout
++    require(not re.search(rb"(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)", result),
++            "Mögliches Zugangstoken im Vergleich")
++    return result
++
++
++def create_archive():
++    require(not ARCHIVE.exists(), "Release-ZIP existiert bereits; nichts wird überschrieben")
++    files = ["NLBinder.asi", "LIESMICH-VOICE.txt", "FORUM-CHANGELOG.txt", "CHANGELOG-GESAMT.txt",
++             "FORUM-INSTALLATION-DE.md", "FORUM-DATEILISTE.txt", "PRUEFBERICHT-VOICE.json"]
++    with zipfile.ZipFile(ARCHIVE, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
++        for name in files:
++            archive.write(BUNDLE / name, "NLBinder-v0.1.4-Voice-Hotfix1/" + name)
++    with zipfile.ZipFile(ARCHIVE) as archive:
++        require(archive.testzip() is None, "Release-ZIP ist beschädigt")
++        for name in files:
++            require(hashlib.sha256(archive.read("NLBinder-v0.1.4-Voice-Hotfix1/" + name)).hexdigest() == sha(BUNDLE / name),
++                    "ZIP-Datei weicht ab: " + name)
++    return sha(ARCHIVE)
++
++
++def prepare():
++    report = verify_bundle()
++    require(output("remote", "get-url", "origin").removesuffix(".git") == URL, "Falsches GitHub-Ziel")
++    require(output("rev-parse", "HEAD") == PARENT and output("branch", "--show-current") == "main", "Unerwarteter lokaler Ausgangsstand")
++    require(not output("status", "--porcelain=v1", "--untracked-files=all"), "Veröffentlichungskopie enthält bereits Änderungen")
++    require(git("show-ref", "--verify", "--quiet", "refs/tags/" + TAG, check=False).returncode != 0, "Lokaler Tag existiert bereits")
++    refs = remote_refs()
++    require(refs["refs/heads/main"] == PARENT and "refs/tags/" + TAG not in refs, "Remote-Stand oder Tag hat sich geändert")
++    require(not (REPO / DEST).exists(), "Voice-Veröffentlichungsordner existiert bereits")
++    require(not STATE.exists(), "Eine vorbereitete Voice-Veröffentlichung existiert bereits")
++    archive_digest = create_archive()
++    source_root = BUNDLE / "Quellcode"
++    for name in report["sources"]:
++        source = source_root / name
++        target = REPO / name
++        require(target.resolve().is_relative_to(REPO.resolve()) and not is_link(target), "Umgeleiteter Zielpfad: " + name)
++        target.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(source, target)
++    for name in ("NLBinder.asi", "LIESMICH-VOICE.txt", "FORUM-CHANGELOG.txt", "PRUEFBERICHT-VOICE.json"):
++        write(DEST + "/" + name, (BUNDLE / name).read_bytes())
++    write("docs/CHANGELOG-GESAMT.txt", (BUNDLE / "CHANGELOG-GESAMT.txt").read_bytes())
++    readme = """# NLBinder – PerkysBinderChangelog
++
++Aktueller Stand: **NLBinder v0.1.4 Voice Hotfix 1**.
++
++Die Sprachsteuerung, SAPD-Funk und ihre Oberfläche wurden überarbeitet.
++Details und Grenzen der Prüfungen stehen in der Anleitung.
++
++- [Anleitung und bekannte Einschränkungen](docs/NLBinder-0.1.4-VOICE-HOTFIX1-DE.md)
++- [Gesamter Changelog](docs/CHANGELOG-GESAMT.txt)
++- [Kopierbarer Forum-Changelog](docs/FORUM-CHANGELOG-v0.1.4-VOICE-HOTFIX1.txt)
++- [Aktuelle ASI](dist/NLBinder-v0.1.4-voice-hotfix1/NLBinder.asi)
++- [Automatischer Prüfnachweis](dist/NLBinder-v0.1.4-voice-hotfix1/PRUEFBERICHT-VOICE.json)
++- [Änderungen in diesem Hotfix](docs/review/voice-hotfix1-changes.patch)
++- [Änderungsübersicht](docs/review/VOICE-HOTFIX1-DIFFSTAT.txt)
++- [Gesamter Codevergleich seit der Basis](docs/review/voice-hotfix1-cumulative-changes.patch)
++- [Versionsvergleich auf GitHub](https://github.com/Kobiro57/PerkysBinderChangelog/compare/v0.1.4-voice...v0.1.4-voice-hotfix1)
++
++Frühere Versionen und ihre Historie bleiben erhalten.
++"""
++    write("README.md", readme.encode("utf-8"))
++    git("add", "--all")
++    # Generate new comparisons from the staged, verified source rather than
++    # overwriting or reusing the historical review documents.
++    git("rev-parse", "--verify", BASELINE + "^{commit}")
++    for name, (reference, option) in COMPARISONS.items():
++        require(not (REPO / name).exists(), "Voice-Vergleich existiert bereits: " + name)
++        data = comparison(reference, option)
++        require(data, "Leerer Codevergleich: " + name)
++        write(name, data)
++    git("add", "--", *COMPARISONS)
++    for name, (reference, option) in COMPARISONS.items():
++        expected = comparison(reference, option)
++        require(git("show", ":" + name).stdout == normalized(expected),
++                "Generierter Vergleich stimmt nicht mit dem Index überein: " + name)
++    tracked = {item.decode("utf-8") for item in git("ls-files", "-z").stdout.split(b"\0") if item}
++    require(set(report["sources"]) <= tracked, "Git ignoriert exportierte Quelldateien")
++    changed = [item.decode("utf-8") for item in git("diff", "--cached", "--name-only", "-z").stdout.split(b"\0") if item]
++    allowed_changes = set(report["sources"]) | {"README.md", "docs/CHANGELOG-GESAMT.txt"}
++    allowed_changes.update(COMPARISONS)
++    allowed_changes.update(DEST + "/" + name for name in ("NLBinder.asi", "LIESMICH-VOICE.txt", "FORUM-CHANGELOG.txt", "PRUEFBERICHT-VOICE.json"))
++    require(set(changed) <= allowed_changes and changed, "Nicht erwartete Änderungen im Git-Index")
++    # Verify each changed source against the exact exported bytes. Git converts
++    # CRLF text to LF in its index; binary blobs retain their bytes.
++    for name in changed:
++        if name in {"README.md", "docs/CHANGELOG-GESAMT.txt"} or name in COMPARISONS or name.startswith(DEST + "/"):
++            expected = (REPO / name).read_bytes()
++        else:
++            expected = (source_root / name).read_bytes()
++        indexed = git("show", ":" + name).stdout
++        require(indexed == normalized(expected), "Index stimmt nicht mit geprüftem Paket überein: " + name)
++    git("diff", "--cached", "--check", "--", ".", ":(exclude)*.patch", ":(exclude)third_party",
++        ":(exclude)include/plugin-sdk", ":(exclude)include/SAMP-API", ":(exclude)include/imgui-1.92.7")
++    require(not output("diff", "--name-only") and not output("ls-files", "--others", "--exclude-standard"),
++            "Nicht vorbereitete Änderungen im Checkout")
++    verify_bundle()
++    state = {"parent": PARENT, "tree": output("write-tree"), "tag": TAG, "asi_sha256": report["asi_sha256"],
++             "report_sha256": sha(BUNDLE / "PRUEFBERICHT-VOICE.json"), "archive_sha256": archive_digest,
++             "changed_paths": len(changed), "review_command": "git diff --cached --stat"}
++    STATE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
++    print(json.dumps(state, indent=2))
++
++
++def publish():
++    state = json.loads(STATE.read_text(encoding="utf-8"))
++    report = verify_bundle()
++    require(state.get("parent") == PARENT and state.get("tag") == TAG
++            and report["asi_sha256"] == state["asi_sha256"]
++            and sha(BUNDLE / "PRUEFBERICHT-VOICE.json") == state["report_sha256"]
++            and sha(ARCHIVE) == state["archive_sha256"], "Vorbereiteter Stand hat sich geändert")
++    token = credentials()
++    user = api(token, "https://api.github.com/user")
++    require(user.get("login", "").casefold() == "kobiro57", "Angemeldeter GitHub-Account stimmt nicht")
++    head = output("rev-parse", "HEAD")
++    refs = remote_refs()
++    if head == PARENT:
++        require(refs["refs/heads/main"] == PARENT and "refs/tags/" + TAG not in refs, "Remote-Stand hat sich geändert")
++        require(output("write-tree") == state["tree"] and not output("diff", "--name-only")
++                and not output("ls-files", "--others", "--exclude-standard"), "Index nach Prüfung verändert")
++        email = str(user["id"]) + "+" + user["login"] + "@users.noreply.github.com"
++        git("-c", "user.name=" + user["login"], "-c", "user.email=" + email, "commit", "-m",
++            "v0.1.4 voice hotfix 1: improve voice recognition and UI")
++        head = output("rev-parse", "HEAD")
++    require(output("rev-parse", "HEAD^") == PARENT and output("rev-parse", "HEAD^{tree}") == state["tree"]
++            and not output("status", "--porcelain=v1", "--untracked-files=all"), "Commit weicht vom geprüften Index ab")
++    tag = git("rev-parse", "--verify", "refs/tags/" + TAG, check=False)
++    if tag.returncode:
++        git("tag", TAG, head)
++    require(output("rev-parse", "refs/tags/" + TAG + "^{commit}") == head, "Lokaler Tag zeigt auf anderen Commit")
++    refs = remote_refs()
++    if refs["refs/heads/main"] == PARENT and "refs/tags/" + TAG not in refs:
++        git("push", "--atomic", "origin", "HEAD:main", "refs/tags/" + TAG)
++    else:
++        require(refs["refs/heads/main"] == head and refs.get("refs/tags/" + TAG) == head,
++                "Remote-Stand hat sich unabhängig geändert; kein Überschreiben")
++    require(api(token, API + "/commits/main")["sha"] == head, "Remote-Commit weicht ab")
++    releases = api(token, API + "/releases?per_page=100")
++    release = next((item for item in releases if item["tag_name"] == TAG), None)
++    if release is None:
++        body = (BUNDLE / "FORUM-CHANGELOG.txt").read_text(encoding="utf-8-sig")
++        body += "\nASI SHA-256: `" + state["asi_sha256"] + "`\nZIP SHA-256: `" + state["archive_sha256"] + "`\n"
++        release = api(token, API + "/releases", "POST", {"tag_name": TAG, "target_commitish": head,
++            "name": "NLBinder v0.1.4 Voice Hotfix 1 by perkys & edited by KOBiRO", "body": body,
++            "draft": False, "prerelease": False})
++    require(release.get("tag_name") == TAG, "Release-Tag stimmt nicht")
++    assets = api(token, API + "/releases/" + str(release["id"]) + "/assets")
++    asset = next((item for item in assets if item["name"] == ARCHIVE.name), None)
++    if asset is None:
++        upload = "https://uploads.github.com/repos/Kobiro57/PerkysBinderChangelog/releases/" + str(release["id"]) + "/assets?name=" + ARCHIVE.name
++        asset = api(token, upload, "POST", ARCHIVE.read_bytes(), "application/zip")
++    require(asset.get("state") == "uploaded" and asset.get("size") == ARCHIVE.stat().st_size
++            and asset.get("digest") == "sha256:" + state["archive_sha256"], "Release-Asset konnte nicht verifiziert werden")
++    result = {"published": True, "repository": URL, "commit": head, "tag": TAG,
++              "commit_url": URL + "/commit/" + head, "release_url": release["html_url"],
++              "download_url": asset["browser_download_url"], "asi_sha256": state["asi_sha256"],
++              "archive_sha256": state["archive_sha256"]}
++    PUBLISHED.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
++    print(json.dumps(result, indent=2))
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("mode", choices=("prepare", "publish"))
++    args = parser.parse_args()
++    prepare() if args.mode == "prepare" else publish()
+diff --git a/tools/run_tests.bat b/tools/run_tests.bat
+index e53e4ab..648ba6f 100644
+--- a/tools/run_tests.bat
++++ b/tools/run_tests.bat
+@@ -98,6 +98,7 @@ set "KEYBINDER_TEST_RSP=%~dp0..\build\KeybinderTests.rsp"
+     echo "%~dp0..\tests\StatsDialogRPCAdapterTests.cpp"
+     echo "%~dp0..\tests\SpeedTicketFlowTests.cpp"
+     echo "%~dp0..\tests\VoiceDispatchFlowTests.cpp"
++    echo "%~dp0..\tests\VoiceSapiStreamTests.cpp"
+     echo "%~dp0..\tests\VoiceEngineTests.cpp"
+     echo "%~dp0..\tests\VoiceRadioFilterTests.cpp"
+     echo "%~dp0..\tests\WeaponIconManagerTests.cpp"
