@@ -19,6 +19,21 @@
 #include <cwchar>
 
 namespace keybinder {
+
+const char* VoiceInterferenceMessage(unsigned long code) {
+    switch (code) {
+    case SPINTERFERENCE_NOISE: return "Störgeräusche erkannt.";
+    case SPINTERFERENCE_NOSIGNAL: return "Kein Mikrofonsignal erkannt.";
+    case SPINTERFERENCE_TOOLOUD: return "Mikrofon zu laut.";
+    case SPINTERFERENCE_TOOQUIET: return "Mikrofon zu leise.";
+    case SPINTERFERENCE_TOOFAST: return "Bitte langsamer sprechen.";
+    case SPINTERFERENCE_TOOSLOW: return "Bitte flüssiger sprechen.";
+    case SPINTERFERENCE_LATENCY_WARNING: return "Spracherkennung verzögert.";
+    case SPINTERFERENCE_LATENCY_TRUNCATE_BEGIN: return "Audioeingang vorübergehend überlastet.";
+    default: return nullptr;
+    }
+}
+
 namespace {
 using Microsoft::WRL::ComPtr;
 
@@ -256,7 +271,13 @@ struct VoiceEngine::Impl {
 
     void Push(VoiceEvent event) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (event.type == VoiceEvent::Type::Level && events.size() >= 64) return;
+        if ((event.type == VoiceEvent::Type::Level || event.type == VoiceEvent::Type::Interference) && events.size() >= 64) return;
+        if (event.type == VoiceEvent::Type::Interference) {
+            const auto prior = std::find_if(events.begin(), events.end(), [&](const auto& queued) {
+                return queued.type == VoiceEvent::Type::Interference && queued.generation == event.generation;
+            });
+            if (prior != events.end()) events.erase(prior);
+        }
         if (events.size() >= 128) {
             const auto level = std::find_if(events.begin(), events.end(), [](const auto& queued) {
                 return queued.type == VoiceEvent::Type::Level;
@@ -410,6 +431,11 @@ struct VoiceEngine::Impl {
                 if (event.eEventId == SPEI_SR_AUDIO_LEVEL) {
                     VoiceEvent result; result.type = VoiceEvent::Type::Level; result.generation = active;
                     result.level = (std::min)(100u, static_cast<unsigned>(event.wParam)) / 100.0f; Push(std::move(result));
+                } else if (event.eEventId == SPEI_INTERFERENCE) {
+                    if (const char* hint = VoiceInterferenceMessage(static_cast<unsigned long>(event.lParam))) {
+                        VoiceEvent result; result.type = VoiceEvent::Type::Interference; result.generation = active;
+                        result.text = hint; Push(std::move(result));
+                    }
                 } else if (event.eEventId == SPEI_END_SR_STREAM) {
                     streamEnded = true;
                 } else if (event.eEventId == SPEI_RECOGNITION && event.lParam) {
@@ -616,7 +642,7 @@ struct VoiceEngine::Impl {
                 // Older/third-party engines can ignore this request. A zero
                 // alternate count cannot establish whether they support it.
                 if (SUCCEEDED(hr)) context->SetMaxAlternates(8);
-                if (SUCCEEDED(hr)) hr = context->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_SR_AUDIO_LEVEL) | SPFEI(SPEI_END_SR_STREAM), SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_SR_AUDIO_LEVEL) | SPFEI(SPEI_END_SR_STREAM));
+                if (SUCCEEDED(hr)) hr = context->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_SR_AUDIO_LEVEL) | SPFEI(SPEI_END_SR_STREAM) | SPFEI(SPEI_INTERFERENCE), SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_SR_AUDIO_LEVEL) | SPFEI(SPEI_END_SR_STREAM) | SPFEI(SPEI_INTERFERENCE));
                 if (SUCCEEDED(hr)) hr = context->CreateGrammar(1, grammar.GetAddressOf());
                 SPSTATEHANDLE root = nullptr;
                 if (SUCCEEDED(hr)) hr = grammar->GetRule(L"VoiceCommands", 1, SPRAF_TopLevel | SPRAF_Active | SPRAF_Dynamic, TRUE, &root);

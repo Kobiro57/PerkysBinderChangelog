@@ -1,0 +1,8 @@
+NLBinder v0.1.4 – Voice Hotfix 2
+
+- Unsichere Erkennungen erscheinen als Textvorschlag mit Windows-Sicherheitsstufe.
+- Das Overlay zeigt, wann das Mikrofon bereit ist und man sprechen kann.
+- Meldet Windows Störungen, können passende Hinweise erscheinen. Diese Meldungen sind optional und kein eigener Störungstest des Binders.
+- Unterhalb der eingestellten Mindest-Erkennungssicherheit werden weiterhin keine Aktionen ausgeführt und keine Wanted-Vergaben vorbereitet.
+
+Die gemeldeten Erkennungsprobleme sind damit nicht nachweislich behoben. Ein erneuter Test mit Mikrofon und im Spiel steht noch aus.

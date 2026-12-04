@@ -1,0 +1,10 @@
+ include/VoiceEngine.h           |   6 +-
+ src/Main.cpp                    |  26 +++-
+ src/MainWindowUI.cpp            |   4 +-
+ src/VoiceEngine.cpp             |  30 +++-
+ tests/VoiceEngineTests.cpp      |   7 +
+ tools/export_voice_hotfix2.bat  |  13 ++
+ tools/export_voice_hotfix2.py   | 218 +++++++++++++++++++++++++++
+ tools/publish_voice_hotfix2.bat |  13 ++
+ tools/publish_voice_hotfix2.py  | 323 ++++++++++++++++++++++++++++++++++++++++
+ 9 files changed, 631 insertions(+), 9 deletions(-)

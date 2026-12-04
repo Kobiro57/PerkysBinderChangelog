@@ -94,6 +94,8 @@ struct VoiceRuntimeState {
     std::string knownSession;
     std::string status;
     std::string recognized;
+    int recognizedConfidence = -2;
+    bool recognizedProposal = false;
     std::string bind;
     std::vector<std::string> dispatchTargets;
     std::vector<std::string> dispatchOffences;
@@ -694,6 +696,7 @@ public:
                 if (!EnsureVoiceEngine()) return;
                 g_voice.micTest = g_voice.micHeld = true;
                 g_voice.recognized.clear(); g_voice.bind.clear(); g_voice.level = 0.0f;
+                g_voice.recognizedConfidence = -2; g_voice.recognizedProposal = false;
                 g_voice.generation = g_voice.engine->StartListening({"eins", "zwei", "drei"}, settingsManager_.Get().voice_mic_id);
                 g_voice.status = "Mikrofontest läuft ...";
             } else if (!held && g_voice.micHeld) {
@@ -1602,6 +1605,7 @@ void Keybinder::UpdateVoice() {
             for (const char* offence : keybinder::kVoiceWantedOffences) g_voice.dispatchOffences.emplace_back(offence);
         }
         g_voice.recognized.clear(); g_voice.bind.clear(); g_voice.level = 0.0f;
+        g_voice.recognizedConfidence = -2; g_voice.recognizedProposal = false;
         g_voice.visibleUntil = now + 3000;
         if (phrases.empty() && (g_voice.dispatchTargets.empty() || g_voice.dispatchOffences.empty())) {
             g_voice.status = "Keine Sprachbefehle freigegeben.";
@@ -1612,7 +1616,7 @@ void Keybinder::UpdateVoice() {
                         dispatchAllowed ? settings.voice_dispatch_volume : settings.voice_tts_volume);
                 g_voice.generation = g_voice.engine->StartListening(phrases, settings.voice_mic_id,
                     g_voice.dispatchTargets, g_voice.dispatchOffences);
-                g_voice.status = "Mikrofon wird vorbereitet ...";
+                g_voice.status = "Mikrofon wird vorbereitet – bitte warten ...";
             }
         }
     } else if (g_voice.pressed && (!held || !available)) {
@@ -1647,7 +1651,11 @@ void Keybinder::UpdateVoice() {
             }
             if (!g_voice.generation || event.generation != g_voice.generation) continue;
             if (event.type == keybinder::VoiceEvent::Type::Level) { g_voice.level = event.level; continue; }
-            if (event.type == keybinder::VoiceEvent::Type::Listening) { g_voice.status = "Höre zu ..."; continue; }
+            if (event.type == keybinder::VoiceEvent::Type::Interference) {
+                if (g_voice.pressed && !event.text.empty()) g_voice.status = "Audiohinweis: " + event.text;
+                continue; // A hint is never a recognition result.
+            }
+            if (event.type == keybinder::VoiceEvent::Type::Listening) { g_voice.status = "Mikrofon bereit – jetzt sprechen."; continue; }
             if (event.type == keybinder::VoiceEvent::Type::PhraseReady) {
                 if (g_voice.pressed) g_voice.status = event.confidence >= settings.voice_confidence
                     ? "Erkannt – Taste loslassen."
@@ -1669,6 +1677,9 @@ void Keybinder::UpdateVoice() {
                 g_voice.engine->PlaySignal(keybinder::VoiceSignal::End,
                     dispatchAllowed ? settings.voice_dispatch_volume : settings.voice_tts_volume);
             g_voice.recognized = event.text;
+            g_voice.recognizedConfidence = event.confidence;
+            g_voice.recognizedProposal = event.type != keybinder::VoiceEvent::Type::Recognized
+                || event.confidence < settings.voice_confidence;
             if (g_voice.micTest) {
                 g_voice.micTest = false;
                 g_voice.status = event.type == keybinder::VoiceEvent::Type::Recognized
@@ -1701,7 +1712,7 @@ void Keybinder::UpdateVoice() {
                 g_voice.status = event.ambiguous ? "Mehrere Sprachbefehle erkannt. Bitte nur einen sprechen."
                     : "Sprachbefehl nicht erkannt. Bitte erneut versuchen.";
             else if (event.confidence < settings.voice_confidence)
-                g_voice.status = "Erkennungssicherheit zu niedrig. Einstellung unter Sprachsteuerung prüfen.";
+                g_voice.status = "Windows ist bei diesem Vorschlag unsicher. Bitte erneut sprechen.";
             else if (!available || identity != g_voice.session)
                 g_voice.status = "Sprachbefehl abgebrochen: Spielstatus hat sich geändert.";
             else if (bind && dispatchMatches) g_voice.status = "Sprachbefehl ist mehrdeutig.";
@@ -1797,7 +1808,14 @@ void Keybinder::RenderVoice() {
                 IM_COL32(51, 204, 255, 230), 2.0f);
         }
         ImGui::Dummy(ImVec2(waveWidth, waveHeight));
-        if (!g_voice.recognized.empty()) ImGui::TextWrapped("Erkannt: %s", g_voice.recognized.c_str());
+        if (!g_voice.recognized.empty()) {
+            ImGui::TextWrapped(g_voice.recognizedProposal ? "Vorschlag: %s" : "Erkannt: %s", g_voice.recognized.c_str());
+            if (g_voice.recognizedConfidence >= -1 && g_voice.recognizedConfidence <= 1) {
+                const char* confidence = g_voice.recognizedConfidence < 0 ? "Niedrig" :
+                    (g_voice.recognizedConfidence == 0 ? "Normal" : "Hoch");
+                ImGui::Text("Sicherheit: %s", confidence);
+            }
+        }
         if (!g_voice.bind.empty()) ImGui::TextWrapped("Bind: %s", g_voice.bind.c_str());
         if (pending) {
             ImGui::TextWrapped("Spieler: %s (%d)", dispatch.PlayerName().c_str(), dispatch.PlayerId());

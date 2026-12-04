@@ -14,8 +14,12 @@ struct VoiceDevice {
 
 enum class VoiceSignal { Begin, End, Confirm, Error };
 
+// Returns a hint only for a recognized SAPI interference event; nullptr means
+// that SAPI has not reported a condition for which we can offer a hint.
+const char* VoiceInterferenceMessage(unsigned long code);
+
 struct VoiceEvent {
-    enum class Type { Listening, Level, PhraseReady, Recognized, NotRecognized, Error, Devices };
+    enum class Type { Listening, Level, Interference, PhraseReady, Recognized, NotRecognized, Error, Devices };
     Type type = Type::Error;
     std::uint64_t generation = 0;
     std::string text;

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <sapi.h>
+#include <cstring>
 
 int RunVoiceEngineTests() {
     int checks = 0, failures = 0;
@@ -24,6 +26,11 @@ int RunVoiceEngineTests() {
     check(VoiceAlternativeConflicts(L"Statistik", 2, L"Statistik", 0), "unknown confidence rejected");
     check(keybinder::VoiceSamePhrase(L" Statistik ", L"STATISTIK"), "repeated same phrase does not conflict");
     check(!keybinder::VoiceSamePhrase(L"Statistik", L"Inventar"), "distinct consecutive phrases conflict");
+    check(keybinder::VoiceInterferenceMessage(SPINTERFERENCE_TOOQUIET) != nullptr, "quiet signal gives a hint");
+    check(keybinder::VoiceInterferenceMessage(SPINTERFERENCE_TOOLOUD) != nullptr, "loud signal gives a hint");
+    check(keybinder::VoiceInterferenceMessage(SPINTERFERENCE_NOSIGNAL) != nullptr, "missing signal gives a hint");
+    check(keybinder::VoiceInterferenceMessage(SPINTERFERENCE_NONE) == nullptr, "no interference gives no hint");
+    check(keybinder::VoiceInterferenceMessage(9999) == nullptr, "unknown interference gives no invented hint");
     keybinder::VoiceEngine engine;
     keybinder::VoiceEvent event;
     check(!engine.PollEvent(event), "no events before a request");

@@ -1152,7 +1152,7 @@ void MainWindowUI::RenderVoiceView() {
     if (UIComponents::Combo("Mindest-Erkennungssicherheit", &settings.voice_confidence, confidence, 2)) save();
     UIComponents::InfoRow("Erkennungssprache", "Deutsch (lokal)");
     UIComponents::InfoRow("Status", voiceStatus_.empty() ? "Bereit" : voiceStatus_.c_str());
-    if (!voiceRecognized_.empty()) UIComponents::InfoRow("Erkannt", voiceRecognized_.c_str());
+    if (!voiceRecognized_.empty()) UIComponents::InfoRow("Sprachtext", voiceRecognized_.c_str());
     if (!voiceBind_.empty()) UIComponents::InfoRow("Bind", voiceBind_.c_str());
     ImGui::ProgressBar(voiceLevel_, ImVec2(-1, 0), "Mikrofonpegel");
     UIComponents::SecondaryButton("Mikrofon testen (halten)");
@@ -1161,7 +1161,7 @@ void MainWindowUI::RenderVoiceView() {
         voiceMicTestActive_ = testingMicrophone;
         if (voiceMicTestCallback_) voiceMicTestCallback_(testingMicrophone);
     }
-    ImGui::TextWrapped("Das Mikrofon wird nur während Push-to-Talk verwendet. Deutsch muss als Windows-Spracherkennung installiert sein.");
+    ImGui::TextWrapped("Push-to-Talk halten und auf 'Mikrofon bereit' warten, erst dann sprechen. Das Mikrofon wird nur während Push-to-Talk verwendet. Deutsch muss als Windows-Spracherkennung installiert sein.");
 
     UIComponents::SectionHeader("Push-to-Talk");
     if (UIComponents::Toggle("ALT", &settings.voice_ptt_alt)) save();
