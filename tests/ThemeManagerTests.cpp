@@ -319,15 +319,29 @@ bool TestDarkThemeIsRegistered() {
         "HasTheme(\"dark\") should return true");
 }
 
+bool TestHolidayThemeMigratesOnceAndPreservesChoice() {
+    keybinder::SettingsManager settings;
+    settings.LoadFromJson("{\"theme_name\":\"Dark\",\"theme_custom_accent\":\"#123456\"}");
+    if (!Expect(settings.InitializeHolidayThemeIfNeeded(), "Existing settings receive the holiday theme once")
+        || !Expect(settings.Get().theme_name == "Weihnachten", "Holiday theme is initially selected")) return false;
+    settings.GetMutable().theme_name = "Dark";
+    keybinder::SettingsManager reloaded;
+    reloaded.LoadFromJson(settings.GetSettingsJson());
+    return Expect(!reloaded.InitializeHolidayThemeIfNeeded(), "Saved selection is not overridden on restart")
+        && Expect(reloaded.Get().theme_name == "Dark", "Manual standard theme remains selected")
+        && Expect(reloaded.Get().theme_custom_accent == "#123456", "Previous custom accent is preserved");
+}
+
 bool TestThemeRegistryContainsOnlyStableBuiltIns() {
     std::printf("Running test...\n"); fflush(stdout);
     const std::vector<std::string> ids = keybinder::ThemeManager::Instance().GetRegisteredThemeIds();
-    return Expect(ids.size() == 5, "Theme registry should expose exactly five built-in themes")
+    return Expect(ids.size() == 6, "Theme registry should expose six built-in themes")
         && Expect(ids[0] == "dark", "Dark should remain the first registered built-in and default target")
         && Expect(ids[1] == "nova", "Nova should remain the second registered built-in")
         && Expect(ids[2] == "ember", "Ember should remain the third registered built-in")
         && Expect(ids[3] == "ocean", "Ocean should remain the fourth registered built-in")
-        && Expect(ids[4] == "forest", "Forest should remain the fifth registered built-in");
+        && Expect(ids[4] == "forest", "Forest should remain the fifth registered built-in")
+        && Expect(ids[5] == "christmas", "Christmas should be registered as a selectable theme");
 }
 
 bool TestThemeDisplayNamesAreStable() {
@@ -714,6 +728,10 @@ int RunThemeManagerTests() {
 
     if (TestDarkThemeIsRegistered()) {
         std::printf("[PASS] TestDarkThemeIsRegistered\n");
+    } else { ++failed; }
+
+    if (TestHolidayThemeMigratesOnceAndPreservesChoice()) {
+        std::printf("[PASS] TestHolidayThemeMigratesOnceAndPreservesChoice\n");
     } else { ++failed; }
 
     if (TestThemeRegistryContainsOnlyStableBuiltIns()) {

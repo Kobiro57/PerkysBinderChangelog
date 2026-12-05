@@ -704,6 +704,43 @@ bool TestServerWantedFreshnessNeverChangesGeneralApiAuthorization() {
     return true;
 }
 
+bool TestWantedRefreshDetectsNewerApiChangesAndExpiresCrimeCounts() {
+    OnlineDataManager manager;
+    auto raw = BuildRawPlayer("id", "SchweineBacke");
+    raw.wanted = 40; raw.wantedLevel = 4;
+    manager.UpdateFromPlayers({raw}, 1);
+    const auto received = WantedListTracker::Clock::now();
+    manager.SetWantedSession("server/officer");
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("** Wantedliste **", received));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (40 Wantedpunkte, 3 Taten)", received));
+    ASSERT_TRUE(!manager.NeedsWantedRefresh(received));
+    manager.UpdateFromPlayers({raw}, 2); // Later API data, same points and level.
+    ASSERT_TRUE(!manager.NeedsWantedRefresh(received + std::chrono::milliseconds(1)));
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + WantedListTracker::kLiveAge + std::chrono::milliseconds(1)));
+    raw.wanted = 45;
+    manager.UpdateFromPlayers({raw}, 3);
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + std::chrono::milliseconds(2)));
+    // A replacement row can share the timestamp but must invalidate the cache.
+    ASSERT_TRUE(manager.ObserveWantedServerChat("SchweineBacke - Level 4 (45 Wantedpunkte, 3 Taten)", received));
+    ASSERT_TRUE(!manager.NeedsWantedRefresh(received + std::chrono::milliseconds(2)));
+    raw.wanted = 40; raw.wantedCrimes = 4;
+    manager.UpdateFromPlayers({raw}, 4);
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + std::chrono::milliseconds(3)));
+    raw.wanted = 0;
+    manager.UpdateFromPlayers({raw}, 5);
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + std::chrono::milliseconds(4)));
+    ASSERT_TRUE(manager.ObserveWantedServerChat("Es werden keine Spieler gesucht.", received));
+    // An empty (or stale) API snapshot is not proof that the server remains
+    // empty forever: recheck after the server list's freshness window.
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + WantedListTracker::kLiveAge + std::chrono::milliseconds(1)));
+    raw.wanted = 5;
+    manager.UpdateFromPlayers({raw}, 6);
+    ASSERT_TRUE(manager.NeedsWantedRefresh(received + WantedListTracker::kLiveAge + std::chrono::milliseconds(2)));
+    manager.SetWantedSession("");
+    return true;
+}
+
 int RunOnlineDataManagerTests() {
     g_state = {};
 
@@ -729,6 +766,7 @@ int RunOnlineDataManagerTests() {
     RUN_TEST(TestWantedCacheCannotKeepOldCrimeCountsAfterAnApiWantedChange);
     RUN_TEST(TestPlainSnapshotReadsExpireApiWantedDataWithoutRefreshCalls);
     RUN_TEST(TestServerWantedFreshnessNeverChangesGeneralApiAuthorization);
+    RUN_TEST(TestWantedRefreshDetectsNewerApiChangesAndExpiresCrimeCounts);
 
     std::printf("OnlineDataManagerTests: %d passed, %d failed\n", g_state.passed, g_state.failed);
     return g_state.failed;

@@ -49,6 +49,8 @@ struct OnlineMarkerPlayer {
 
 struct OnlineGameOverlayState {
     bool connected = false;
+    // Unknown or disconnected faction must never grant the police overlay.
+    bool policeMember = false;
     int streamedPlayers = 0;
     std::string location;
     std::string transport;

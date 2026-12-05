@@ -116,6 +116,7 @@ void WantedListTracker::SetSession(const std::string& identity) {
 void WantedListTracker::Reset() {
     session_.clear(); records_.clear(); collecting_ = hasList_ = awaitingFirstRow_ = false;
     startedAt_ = updatedAt_ = {};
+    ++revision_;
 }
 
 bool WantedListTracker::ObserveServerChat(const std::string& text, Clock::time_point now) {
@@ -126,6 +127,7 @@ bool WantedListTracker::ObserveServerChat(const std::string& text, Clock::time_p
     }
     if (IsEmptyListLine(text)) {
         records_.clear(); hasList_ = true; updatedAt_ = now; collecting_ = awaitingFirstRow_ = false;
+        ++revision_;
         return true;
     }
     if (!collecting_ || now < startedAt_ || now - startedAt_ > kResponseWindow) {
@@ -147,6 +149,7 @@ bool WantedListTracker::ObserveServerChat(const std::string& text, Clock::time_p
     else if (records_.size() < 1004) records_.push_back(*record);
     else return false;
     updatedAt_ = now;
+    ++revision_;
     return true;
 }
 

@@ -132,6 +132,10 @@ public:
     void SetWantedSession(const std::string& identity);
     bool ObserveWantedServerChat(const std::string& text,
         WantedListTracker::Clock::time_point now = WantedListTracker::Clock::now());
+    // Refresh a missing/stale server list and promptly reconcile a newer API
+    // snapshot that disagrees with the last list. The request throttle remains
+    // in WantedRefresh; this function never sends a server command itself.
+    bool NeedsWantedRefresh(WantedListTracker::Clock::time_point now = WantedListTracker::Clock::now()) const;
     // A small current-name lookup for local command eligibility. Stale or
     // failed fetches never become a new authorization result.
     std::optional<OnlineAffiliation> GetLiveAffiliationFor(const std::string& playerName) const;
@@ -191,6 +195,10 @@ private:
 
     OnlineSnapshot snapshot_;
     WantedListTracker wantedTracker_;
+    mutable bool wantedComparisonCached_ = false;
+    mutable bool wantedComparisonResult_ = false;
+    mutable std::uint64_t wantedComparisonRevision_ = 0;
+    mutable std::chrono::steady_clock::time_point wantedComparisonApiTime_{};
     RssHttpClient httpClient_;
     std::atomic<bool> running_{false};
     std::thread workerThread_;

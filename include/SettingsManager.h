@@ -52,32 +52,6 @@ struct WeaponIconSelection {
 };
 
 struct Settings {
-    // Voice commands are always opt-in; microphone is used only while held.
-    bool voice_enabled = false;
-    int voice_ptt_key = 'T';
-    bool voice_ptt_alt = true;
-    bool voice_ptt_ctrl = false;
-    bool voice_ptt_shift = false;
-    bool voice_test_mode = false;
-    bool voice_overlay_enabled = true;
-    bool voice_tts_enabled = false;
-    int voice_tts_volume = 80;
-    bool voice_sounds_enabled = true;
-    int voice_confidence = 0; // SAPI normal (0) or high (1).
-    std::string voice_mic_id;
-    std::string voice_speaker_id;
-    bool voice_history_enabled = false;
-    bool voice_dispatch_enabled = false;
-    int voice_dispatch_confirm_key = 'X';
-    int voice_dispatch_timeout_seconds = 10;
-    bool voice_dispatch_duty_only = false;
-    bool voice_dispatch_sounds_enabled = true;
-    int voice_dispatch_volume = 80;
-    bool voice_dispatch_radio_filter = false;
-    bool voice_dispatch_tts_enabled = false;
-    float voice_overlay_x = -1.0f;
-    float voice_overlay_y = -1.0f;
-    float voice_overlay_scale = 1.0f;
     float dpi_scale = 1.0f;
     bool auto_detect_dpi = true;
     std::string ui_open_command_primary = "kb";
@@ -100,6 +74,7 @@ struct Settings {
     bool kill_tracker_allow_manual_edits = false;
     bool auto_hudscalefix = true;
     bool auto_engine_start = false;
+    bool auto_daily_case = false;
     bool damage_log_enabled = false;
     bool reconnect_use_nova_launcher = true;
     std::string reconnect_nova_launcher_path;
@@ -160,6 +135,7 @@ struct Settings {
     float hitsound_incoming_volume = 0.08f;
 
     std::string theme_name = "Dark";
+    bool theme_holiday_initialized = false;
     std::string theme_custom_accent = "";
     float ui_transparency = 0.0f;
     bool rss_enabled = false;
@@ -279,6 +255,7 @@ public:
     SettingsManager();
 
     bool LoadFromJson(const std::string& json_content);
+    bool InitializeHolidayThemeIfNeeded();
 
     std::string GetSettingsJson() const;
 

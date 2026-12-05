@@ -28,10 +28,6 @@ int RunServerStatsParserTests();
 int RunStartupStatsSyncTests();
 int RunStatsDialogRPCAdapterTests();
 int RunSpeedTicketFlowTests();
-int RunVoiceDispatchFlowTests();
-int RunVoiceEngineTests();
-int RunVoiceSapiStreamTests();
-int RunVoiceRadioFilterTests();
 int RunWeaponIconManagerTests();
 int RunWeaponIconSettingsTests();
 int RunNativeHudEditorTests();
@@ -124,10 +120,9 @@ int main(int argc, char** argv) {
         + run_suite("Running StartupStatsSyncTests...", RunStartupStatsSyncTests)
         + run_suite("Running StatsDialogRPCAdapterTests...", RunStatsDialogRPCAdapterTests)
         + run_suite("Running SpeedTicketFlowTests...", RunSpeedTicketFlowTests)
-        + run_suite("Running VoiceDispatchFlowTests...", RunVoiceDispatchFlowTests)
-        + run_suite("Running VoiceEngineTests...", RunVoiceEngineTests)
-        + run_suite("Running VoiceSapiStreamTests...", RunVoiceSapiStreamTests)
-        + run_suite("Running VoiceRadioFilterTests...", RunVoiceRadioFilterTests)
+
+
+
         + run_suite("Running WeaponIconManagerTests...", RunWeaponIconManagerTests)
         + run_suite("Running WeaponIconSettingsTests...", RunWeaponIconSettingsTests)
         + run_suite("Running NativeHudEditorTests...", RunNativeHudEditorTests)

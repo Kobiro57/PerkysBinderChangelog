@@ -100,36 +100,6 @@ const Keybind* KeybindManager::GetByName(const std::string& name) const {
     return nullptr;
 }
 
-const Keybind* KeybindManager::FindUniqueVoiceBind(const std::string& phrase) const {
-    auto wide = [](const std::string& value) {
-        const auto first = value.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos || value.size() > 512) return std::wstring{};
-        const auto trimmed = value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
-        const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, trimmed.data(),
-            static_cast<int>(trimmed.size()), nullptr, 0);
-        if (length <= 0) return std::wstring{};
-        std::wstring result(length, L'\0');
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, trimmed.data(),
-                static_cast<int>(trimmed.size()), result.data(), length)) return std::wstring{};
-        return result;
-    };
-    const auto spoken = wide(phrase);
-    if (spoken.empty()) return nullptr;
-    const Keybind* match = nullptr;
-    for (const auto& kb : keybinds_) {
-        if (!kb.enabled || !kb.voiceEnabled || kb.actions.empty()) continue;
-        auto equals = [&](const std::string& candidate) {
-            const auto text = wide(candidate);
-            return !text.empty() && CompareStringOrdinal(spoken.data(), static_cast<int>(spoken.size()),
-                text.data(), static_cast<int>(text.size()), TRUE) == CSTR_EQUAL;
-        };
-        if (!equals(kb.name) && !std::any_of(kb.voiceAliases.begin(), kb.voiceAliases.end(), equals)) continue;
-        if (match) return nullptr;
-        match = &kb;
-    }
-    return match;
-}
-
 std::vector<size_t> KeybindManager::GetByKey(int key) const {
     std::vector<size_t> result;
     for (size_t i = 0; i < keybinds_.size(); ++i) {
@@ -210,7 +180,7 @@ bool KeybindManager::ValidateKeybind(const Keybind& kb) {
     if (kb.name.empty()) return false;
     bool hasKeyTrigger = kb.key != 0 || !kb.keys.empty();
     bool hasSlashCommandTrigger = !kb.slashCommand.empty();
-    if (!hasKeyTrigger && !hasSlashCommandTrigger && !kb.voiceEnabled) return false;
+    if (!hasKeyTrigger && !hasSlashCommandTrigger) return false;
     if (kb.actions.empty()) return false;
     for (const auto& action : kb.actions) {
         int type = static_cast<int>(action.type);
@@ -275,13 +245,6 @@ void WriteKeybind(const Keybind& kb, std::ostream& os, int indent) {
     os << json::Indent(indent + 1) << "\"category\": \"" << json::EscapeString(kb.category) << "\",\n";
     os << json::Indent(indent + 1) << "\"enabled\": " << (kb.enabled ? "true" : "false") << ",\n";
     os << json::Indent(indent + 1) << "\"passthrough\": " << (kb.passthrough ? "true" : "false") << ",\n";
-    os << json::Indent(indent + 1) << "\"voiceEnabled\": " << (kb.voiceEnabled ? "true" : "false") << ",\n";
-    os << json::Indent(indent + 1) << "\"voiceAliases\": [";
-    for (size_t i = 0; i < kb.voiceAliases.size(); ++i) {
-        if (i) os << ", ";
-        os << "\"" << json::EscapeString(kb.voiceAliases[i]) << "\"";
-    }
-    os << "],\n";
     os << json::Indent(indent + 1) << "\"slashCommand\": \"" << json::EscapeString(kb.slashCommand) << "\",\n";
     os << json::Indent(indent + 1) << "\"actions\": [";
     if (!kb.actions.empty()) {
@@ -617,6 +580,9 @@ public:
             if (current_token_ == JsonToken::RightBracket) {
                 NextToken();
             }
+        } else if (current_token_ != JsonToken::EndOfFile) {
+            // Advance on malformed or unexpected input instead of looping forever.
+            NextToken();
         }
     }
 
@@ -706,22 +672,6 @@ public:
                 else if (current_token_ == JsonToken::False) kb.passthrough = false;
                 else return false;
                 NextToken();
-            } else if (key == "voiceEnabled") {
-                if (current_token_ == JsonToken::True) kb.voiceEnabled = true;
-                else if (current_token_ == JsonToken::False) kb.voiceEnabled = false;
-                else return false;
-                NextToken();
-            } else if (key == "voiceAliases") {
-                if (current_token_ != JsonToken::LeftBracket) return false;
-                NextToken();
-                while (current_token_ != JsonToken::RightBracket) {
-                    if (current_token_ != JsonToken::String || kb.voiceAliases.size() >= 32) return false;
-                    kb.voiceAliases.push_back(json::UnescapeString(tokenizer_.token_str));
-                    NextToken();
-                    if (current_token_ == JsonToken::Comma) NextToken();
-                    else if (current_token_ != JsonToken::RightBracket) return false;
-                }
-                NextToken();
             } else if (key == "slashCommand") {
                 if (current_token_ != JsonToken::String) return false;
                 kb.slashCommand = json::UnescapeString(tokenizer_.token_str);
@@ -730,6 +680,10 @@ public:
                 if (current_token_ != JsonToken::LeftBracket) return false;
                 NextToken();
                 if (!ParseActionsArray(kb.actions)) return false;
+            } else {
+                // Preserve regular binds from newer configurations with fields
+                // this version does not use, including retired voice fields.
+                SkipValue();
             }
 
             if (current_token_ == JsonToken::Comma) {

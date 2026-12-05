@@ -165,6 +165,24 @@ ThemeDefinition MakeDarkTheme() {
     return theme;
 }
 
+ThemeDefinition MakeChristmasTheme() {
+    // Keep the familiar geometry and readable type hierarchy of the original.
+    ThemeDefinition theme = MakeDarkTheme();
+    theme.id = "christmas";
+    theme.displayName = "Weihnachten";
+    theme.description = "Dunkle Oberflaechen mit weihnachtlichen roten Akzenten.";
+    SetColorToken(theme, ThemeColorRole::Background, MakeColor(19, 8, 11, 242));
+    SetColorToken(theme, ThemeColorRole::Surface, MakeColor(31, 12, 16, 230));
+    SetColorToken(theme, ThemeColorRole::SurfaceAlt, MakeColor(42, 16, 20, 224));
+    SetColorToken(theme, ThemeColorRole::SurfaceElevated, MakeColor(54, 21, 25, 238));
+    const ImVec4 red = MakeColor(210, 54, 67);
+    SetColorToken(theme, ThemeColorRole::Accent, red);
+    SetColorToken(theme, ThemeColorRole::AccentHover, MakeColor(235, 86, 93));
+    SetColorToken(theme, ThemeColorRole::AccentActive, MakeColor(190, 42, 52));
+    SetColorToken(theme, ThemeColorRole::Selection, MakeColor(210, 54, 67, 55));
+    return theme;
+}
+
 ThemeDefinition MakeNovaTheme() {
     ThemeDefinition theme;
     theme.id = "nova";
@@ -432,6 +450,7 @@ void ThemeManager::RegisterBuiltInThemes() {
     builtInThemes_.push_back(MakeEmberTheme());
     builtInThemes_.push_back(MakeOceanTheme());
     builtInThemes_.push_back(MakeForestTheme());
+    builtInThemes_.push_back(MakeChristmasTheme());
 }
 
 const ThemeDefinition& ThemeManager::GetActiveTheme() const {
@@ -538,15 +557,16 @@ void ThemeManager::ApplyConfiguredTheme(const SettingsManager* settingsManager, 
         std::transform(themeId.begin(), themeId.end(), themeId.begin(), [](unsigned char ch) {
             return static_cast<char>(std::tolower(ch));
         });
-        if (themeId == "classic") {
+        if (themeId == "classic" || themeId == "standard") {
             themeId = "dark";
         }
+        if (themeId == "weihnachten") themeId = "christmas";
 
         if (!SetTheme(themeId)) {
             SetTheme("dark");
         }
 
-        if (!settings.theme_custom_accent.empty()) {
+        if (themeId != "christmas" && !settings.theme_custom_accent.empty()) {
             ApplyCustomAccent(settings.theme_custom_accent);
         }
 

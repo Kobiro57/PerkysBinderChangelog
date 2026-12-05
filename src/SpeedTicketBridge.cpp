@@ -48,7 +48,7 @@ bool SAMPBridge::RequestSpeedTicket(const std::string& arguments, std::string& e
         return false;
     }
     if (IsDialogOpen()) { error = "Bitte zuerst den offenen Dialog schließen."; return false; }
-    if (speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) { error = "Ein Wanted-Ablauf ist bereits aktiv."; return false; }
+    if (speedTicketFlow_.IsActive()) { error = "Ein Wanted-Ablauf ist bereits aktiv."; return false; }
     int target = -1;
     if (!keybinder::SpeedTicketFlow::ParsePlayerId(arguments, target)) {
         std::vector<std::pair<int, std::string>> players;

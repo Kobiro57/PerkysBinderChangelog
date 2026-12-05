@@ -24,9 +24,6 @@ public:
     const Keybind* Get(size_t index) const;
     const Keybind* GetByName(const std::string& name) const;
 
-    // Returns a bind only for one unambiguous, explicitly enabled voice phrase.
-    const Keybind* FindUniqueVoiceBind(const std::string& phrase) const;
-
     std::vector<size_t> GetByKey(int key) const;
 
     std::vector<size_t> GetByKeys(const std::vector<int>& downKeys, int justPressedKey) const;

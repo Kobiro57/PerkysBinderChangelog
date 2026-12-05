@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ public:
     bool IsUsable(Clock::time_point now) const;
     const std::vector<WantedRecord>& Records() const { return records_; }
     Clock::time_point UpdatedAt() const { return updatedAt_; }
+    std::uint64_t Revision() const { return revision_; }
 
 private:
     std::string session_;
@@ -44,6 +46,7 @@ private:
     bool collecting_ = false;
     bool awaitingFirstRow_ = false;
     bool hasList_ = false;
+    std::uint64_t revision_ = 0;
 };
 
 } // namespace keybinder

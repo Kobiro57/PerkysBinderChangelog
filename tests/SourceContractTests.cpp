@@ -123,10 +123,10 @@ bool TestAppearanceSelectorSourceContract() {
 
     ASSERT_TRUE(header.find("Appearance = 1") != std::string::npos);
     ASSERT_TRUE(header.find("RenderSettingsAppearanceTab") != std::string::npos);
-    ASSERT_TRUE(source.find("SubTabItem(\"Appearance\"") != std::string::npos);
+    ASSERT_TRUE(source.find("SubTabItem(\"Stil\"") != std::string::npos);
     ASSERT_TRUE(source.find("RenderSettingsAppearanceTab()") != std::string::npos);
-    ASSERT_TRUE(source.find("UIComponents::Combo(\"Theme\"") != std::string::npos);
-    ASSERT_TRUE(source.find("\"Dark\", \"Nova\", \"Ember\", \"Ocean\", \"Forest\"") != std::string::npos);
+    ASSERT_TRUE(source.find("UIComponents::Combo(\"Stil\"") != std::string::npos);
+    ASSERT_TRUE(source.find("\"Standard\", \"Weihnachten\", \"Nova\", \"Ember\", \"Ocean\", \"Forest\"") != std::string::npos);
     ASSERT_TRUE(source.find("settings.theme_name = kThemeNames[selectedThemeIndex]") != std::string::npos);
     ASSERT_TRUE(source.find("ApplyCurrentTheme()") != std::string::npos);
     return true;

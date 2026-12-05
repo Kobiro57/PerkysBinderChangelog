@@ -1472,3 +1472,16 @@ NLBinder v0.1.4 – Voice Hotfix 2
 - Unterhalb der eingestellten Mindest-Erkennungssicherheit werden weiterhin keine Aktionen ausgeführt und keine Wanted-Vergaben vorbereitet.
 
 Die gemeldeten Erkennungsprobleme sind damit nicht nachweislich behoben. Ein erneuter Test mit Mikrofon und im Spiel steht noch aus.
+
+NLBinder v0.1.4 – Winterausgabe
+
+• Wantedanzeige und Aktualisierung überarbeitet.
+• Job-Feed berücksichtigt den Bonus „Gefragter Beruf“ und Skillmeldungen.
+• Keine automatische Eingabe von /jobskills; bekannte Werte bleiben gespeichert.
+• Daily-Case-Anforderung in den Einstellungen optional aktivierbar.
+• Weihnachtsthema mit roter Gestaltung, Mütze und Schnee; Stil frei wählbar.
+• Die Sprachsteuerung wurde entfernt.
+
+Automatisierte Tests und Release-Build wurden ausgeführt; ein neuer Live-Test
+im Spiel steht noch aus. Jobskills lassen sich nur aus verfügbaren Serverdaten
+aktualisieren; ein vollständiger Hintergrundabgleich ist nicht zugesichert.

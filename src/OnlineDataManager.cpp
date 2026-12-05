@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cctype>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace keybinder {
 
@@ -224,6 +226,7 @@ void OnlineDataManager::UpdateFromPlayers(const std::vector<OnlinePlayerInfo>& r
 
     std::lock_guard<std::mutex> lock(snapshotMutex_);
     snapshot_ = std::move(snap);
+    wantedComparisonCached_ = false;
     hasSuccessfulSnapshot_ = true;
     lastFetchSucceeded_ = true;
 }
@@ -241,6 +244,51 @@ void OnlineDataManager::SetWantedSession(const std::string& identity) {
 bool OnlineDataManager::ObserveWantedServerChat(const std::string& text, WantedListTracker::Clock::time_point now) {
     std::lock_guard<std::mutex> lock(snapshotMutex_);
     return wantedTracker_.ObserveServerChat(text, now);
+}
+
+bool OnlineDataManager::NeedsWantedRefresh(WantedListTracker::Clock::time_point now) const {
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+    // A server list expires even when all fields are populated: the number of
+    // offences can change independently of the points exposed by the API.
+    // Even an empty list must expire. API wanted data may be absent or lag;
+    // treating an empty API snapshot as proof forever hides newly issued
+    // wanteds. The existing WantedRefresh cooldown and busy checks still
+    // bound requests and avoid interfering with dialogs.
+    if (!wantedTracker_.IsLive(now)) return true;
+    if (ResolveFetchStatusLocked() != OnlineFetchStatus::Live ||
+        snapshot_.snapshotTime <= wantedTracker_.UpdatedAt()) return false;
+
+    if (wantedComparisonCached_ && wantedComparisonRevision_ == wantedTracker_.Revision()
+        && wantedComparisonApiTime_ == snapshot_.snapshotTime) return wantedComparisonResult_;
+    const auto cache = [&](bool result) {
+        wantedComparisonCached_ = true;
+        wantedComparisonRevision_ = wantedTracker_.Revision();
+        wantedComparisonApiTime_ = snapshot_.snapshotTime;
+        wantedComparisonResult_ = result;
+        return result;
+    };
+
+    const auto& records = wantedTracker_.Records();
+    std::unordered_map<std::string, const WantedRecord*> byName;
+    byName.reserve(records.size());
+    for (const auto& record : records)
+        if (!byName.emplace(ToLowerAscii(record.name), &record).second) return cache(true);
+    std::unordered_set<std::string> seen;
+    seen.reserve(records.size());
+    std::size_t active = 0;
+    for (const auto& player : snapshot_.players) {
+        if (player.wanted <= 0) continue;
+        ++active;
+        const auto key = ToLowerAscii(player.name);
+        if (!seen.insert(key).second) return cache(true);
+        const auto found = byName.find(key);
+        if (found == byName.end()) return cache(true);
+        const auto* match = found->second;
+        if (match->points != player.wanted ||
+            (player.wantedLevel && *player.wantedLevel != match->level) ||
+            (player.wantedCrimes && *player.wantedCrimes != match->crimes)) return cache(true);
+    }
+    return cache(active != records.size());
 }
 
 OnlineSnapshot OnlineDataManager::BuildWantedSnapshotLocked(WantedListTracker::Clock::time_point now) const {
@@ -325,6 +373,7 @@ void OnlineDataManager::RefreshFetchStatus() {
 void OnlineDataManager::SetSnapshotForTesting(const OnlineSnapshot& snapshot) {
     std::lock_guard<std::mutex> lock(snapshotMutex_);
     snapshot_ = snapshot;
+    wantedComparisonCached_ = false;
     hasSuccessfulSnapshot_ = (snapshot.snapshotTime != std::chrono::steady_clock::time_point{});
     lastFetchSucceeded_ = hasSuccessfulSnapshot_;
 }

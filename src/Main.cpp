@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <cmath>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -34,6 +33,7 @@
 #include "../include/FactionAccess.h"
 #include "../include/ForumBrowser.h"
 #include "../include/DrugUseTracker.h"
+#include "../include/DailyCaseTracker.h"
 #include "../include/LocalFactionAccess.h"
 #include "../include/NearbyWantedLabels.h"
 #include "../include/InputManager.h"
@@ -65,72 +65,13 @@
 #include "../include/TextureManager.h"
 #include "../include/ThemeManager.h"
 #include "../include/Version.h"
-#include "../include/VoiceEngine.h"
-#include "../include/VoiceWantedCatalog.h"
-#include "../include/VoiceConfirmationLatch.h"
-#include "../include/VoiceActionPolicy.h"
 
 using namespace plugin;
 
 // Global shutdown phase tracking for crash diagnostics
 // 0=running, 1=exit_started, 2=shutdown_event, 3=shutdown_complete
 std::atomic<int> g_shutdown_phase{0};
-
-namespace {
-struct VoiceRuntimeState {
-    keybinder::VoiceEngine* engine = nullptr;
-    std::uint64_t generation = 0;
-    bool pressed = false;
-    bool pttArmed = false;
-    bool waiting = false;
-    bool micTest = false;
-    bool micHeld = false;
-    bool confirmRequested = false;
-    keybinder::VoiceConfirmationLatch confirmLatch;
-    bool cancelRequested = false;
-    std::atomic<bool> afk{false};
-    std::atomic<bool> onDuty{false};
-    std::string session;
-    std::string knownSession;
-    std::string status;
-    std::string recognized;
-    int recognizedConfidence = -2;
-    bool recognizedProposal = false;
-    std::string bind;
-    std::vector<std::string> dispatchTargets;
-    std::vector<std::string> dispatchOffences;
-    float level = 0.0f;
-    unsigned long long visibleUntil = 0;
-};
-VoiceRuntimeState g_voice;
-
-bool EqualVoiceText(const std::string& left, const std::string& right) {
-    auto wide = [](const std::string& text) {
-        if (text.empty() || text.size() > 1024) return std::wstring{};
-        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-        if (n <= 0) return std::wstring{};
-        std::wstring result(n, L'\0');
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), n)) return std::wstring{};
-        return result;
-    };
-    const auto a = wide(left), b = wide(right);
-    return !a.empty() && !b.empty() && CompareStringOrdinal(a.data(), static_cast<int>(a.size()),
-        b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
-}
-std::string VoiceKeyName(int vk) {
-    if (vk >= 'A' && vk <= 'Z') return std::string(1, static_cast<char>(vk));
-    if (vk >= VK_F1 && vk <= VK_F24) return "F" + std::to_string(vk - VK_F1 + 1);
-    const UINT scan = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
-    wchar_t buffer[64]{};
-    if (!scan || !GetKeyNameTextW(static_cast<LONG>(scan << 16), buffer, 64)) return "Taste " + std::to_string(vk);
-    const int size = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, nullptr, 0, nullptr, nullptr);
-    if (size <= 1) return "Taste " + std::to_string(vk);
-    std::string value(size, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, buffer, -1, value.data(), size, nullptr, nullptr);
-    value.pop_back();
-    return value;
-}
-}
+static keybinder::DailyCaseTracker g_dailyCaseTracker;
 
 static LPTOP_LEVEL_EXCEPTION_FILTER g_original_exception_filter = nullptr;
 static std::string g_crashLogPath;
@@ -635,77 +576,15 @@ public:
             return quickMap_.IsVisible() || interfaceEditor_.IsElementMoveModeActive() || gps_.IsListOpen() || sprays_.IsOpen() || forumBrowser_.IsOpen();
         });
         overlay_.SetEarlyKeybindHandler([&](int key, bool keyDown) {
-            const auto& settings = settingsManager_.Get();
-            // Stop the audio request at the window's key-up event instead of
-            // waiting for the next HUD frame, which can stall when minimized.
-            const bool releasedModifier = (settings.voice_ptt_alt && (key == VK_MENU || key == VK_LMENU || key == VK_RMENU))
-                || (settings.voice_ptt_ctrl && (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL))
-                || (settings.voice_ptt_shift && (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT));
-            if (!keyDown && g_voice.pressed && (key == settings.voice_ptt_key || releasedModifier)) {
-                g_voice.pressed = false;
-                if (g_voice.engine && g_voice.generation && settings.voice_enabled && VoiceInputAvailable()) {
-                    g_voice.engine->StopListening();
-                    g_voice.waiting = true;
-                    g_voice.status = "Verarbeite Sprachbefehl ...";
-                    g_voice.visibleUntil = GetTickCount64() + 5000;
-                } else {
-                    if (g_voice.engine) g_voice.engine->CancelListening();
-                    g_voice.waiting = false; g_voice.generation = 0;
-                }
-            }
-            if (keyDown && bridge_.GetVoiceDispatchFlow().GetStage() == keybinder::VoiceDispatchFlow::Stage::AwaitConfirmation
-                && VoiceInputAvailable() && (key == settings.voice_dispatch_confirm_key || key == VK_ESCAPE)) {
-                if (key == VK_ESCAPE) g_voice.cancelRequested = true;
-                else if (key != settings.ui_toggle_hotkey && key != settings.quickmap_hotkey
-                    && g_voice.confirmLatch.Press(true)) g_voice.confirmRequested = true;
-                inputManager_.ConsumeEarlyKeyEvent(key);
-                return true;
-            }
-            if (keyDown && settings.voice_enabled && key == settings.voice_ptt_key
-                && VoiceModifiersDown() && VoiceInputAvailable()) {
-                inputManager_.ConsumeEarlyKeyEvent(key);
-                return true;
-            }
             return inputManager_.HandleEarlyKeyEvent(key, keyDown);
         });
         overlay_.SetFocusLostHandler([&]() {
             inputManager_.ClearTransientInputState();
-            g_voice.micHeld = false;
-            mainWindowUI_.StopVoiceMicTest();
-            if (g_voice.engine) g_voice.engine->CancelListening();
-            g_voice.pressed = g_voice.waiting = false;
-            g_voice.pttArmed = false;
-            g_voice.micTest = false;
-            g_voice.generation = 0;
         });
 
         mainWindowUI_.SetKeybindManager(&keybindManager_);
         mainWindowUI_.SetSettingsManager(&settingsManager_);
         mainWindowUI_.SetSAMPBridge(&bridge_);
-        bridge_.SetVoiceDispatchAccessProvider([]() {
-            const auto& s = settingsManager_.Get();
-            return s.voice_enabled && s.voice_dispatch_enabled
-                && !g_voice.afk.load(std::memory_order_acquire)
-                && (!s.voice_dispatch_duty_only || g_voice.onDuty.load(std::memory_order_acquire));
-        });
-        mainWindowUI_.SetVoiceDevicesRefreshCallback([]() {
-            if (EnsureVoiceEngine()) g_voice.engine->RefreshDevices();
-        });
-        mainWindowUI_.SetVoiceMicTestCallback([](bool held) {
-            if (held && !g_voice.micHeld && !g_voice.pressed && !g_voice.waiting) {
-                if (!EnsureVoiceEngine()) return;
-                g_voice.micTest = g_voice.micHeld = true;
-                g_voice.recognized.clear(); g_voice.bind.clear(); g_voice.level = 0.0f;
-                g_voice.recognizedConfidence = -2; g_voice.recognizedProposal = false;
-                g_voice.generation = g_voice.engine->StartListening({"eins", "zwei", "drei"}, settingsManager_.Get().voice_mic_id);
-                g_voice.status = "Mikrofontest läuft ...";
-            } else if (!held && g_voice.micHeld) {
-                g_voice.micHeld = false;
-                if (g_voice.engine) g_voice.engine->StopListening();
-                g_voice.waiting = true;
-                g_voice.visibleUntil = GetTickCount64() + 5000;
-            }
-        });
         bridge_.SetEngineInputBlockedCallback([&]() {
             return overlay_.IsVisible() || quickMap_.IsVisible()
                 || onlineOverlayRenderer_.IsPersistentOverlayMoveModeActive()
@@ -804,7 +683,6 @@ public:
         overlay_.SetOnlineQuickOverlayRenderCallback([&]() {
             onlineOverlayRenderer_.Render();
             onlineOverlayRenderer_.RenderPersistentOverlays();
-            RenderVoice();
             const auto& settings = settingsManager_.Get();
             keybinder::NearbyWantedLabels::Render(bridge_, onlineDataManager_,
                 settings.online_enabled && settings.online_wanted_overlay_enabled
@@ -815,14 +693,11 @@ public:
         });
         overlay_.SetAuxiliaryInteractionActiveCallback([&]() {
             return onlineOverlayRenderer_.IsPersistentOverlayMoveModeActive()
-                || interfaceEditor_.IsElementMoveModeActive() || mainWindowUI_.IsVoiceMoveModeActive()
-                || gps_.IsListOpen() || sprays_.IsOpen() || forumBrowser_.IsOpen();
+                || interfaceEditor_.IsElementMoveModeActive() || gps_.IsListOpen() || sprays_.IsOpen() || forumBrowser_.IsOpen();
         });
         overlay_.SetAuxiliaryInteractionCancelCallback([&]() {
             onlineOverlayRenderer_.SetPersistentOverlayMoveMode(false);
             interfaceEditor_.FinishElementMove();
-            mainWindowUI_.StopVoiceMoveMode();
-            keybindManager_.Save(&settingsManager_);
             gps_.CloseList(); sprays_.Close(); forumBrowser_.Close();
             inputManager_.ClearTransientInputState();
         });
@@ -874,19 +749,12 @@ public:
             }
         });
         bridge_.SetIncomingServerChatCallback([&](const std::string& text) {
-            if (text.find("SERVER: Du bist nun abwesend gemeldet.") != std::string::npos) g_voice.afk = true;
-            if (text.find("SERVER: Du bist nun wieder anwesend gemeldet.") != std::string::npos) g_voice.afk = false;
-            if (text.find("INFO: Du hast deinen Dienst (") != std::string::npos && text.find(") angetreten.") != std::string::npos) g_voice.onDuty = true;
-            if (text.find("Du hast deinen Dienst beendet") != std::string::npos || text.find("Du bist nicht im Dienst.") != std::string::npos) g_voice.onDuty = false;
+            g_dailyCaseTracker.Observe(CurrentWantedSession(), text, GetTickCount64());
             onlineDataManager_.SetWantedSession(CurrentWantedSession());
             onlineDataManager_.ObserveWantedServerChat(text);
         });
         bridge_.SetWantedDetailsNeededProvider([&]() {
-            const auto snapshot = onlineDataManager_.GetSnapshotCopy();
-            if (!snapshot.IsWantedLive()) return true;
-            for (const auto& player : snapshot.WantedPlayers())
-                if (player.wanted > 0 && (!player.wantedLevel || !player.wantedCrimes)) return true;
-            return false;
+            return onlineDataManager_.NeedsWantedRefresh();
         });
 
         rssFeedManager_.Initialize();
@@ -1169,6 +1037,14 @@ public:
             bridge_.SetWantedRefreshEnabled(settingsManager_.Get().online_enabled
                 && settingsManager_.Get().online_wanted_overlay_enabled);
             bridge_.Update();
+            const auto dailySession = CurrentWantedSession();
+            const auto dailyNow = GetTickCount64();
+            const bool dailyReady = !bridge_.IsChatOpen() && !bridge_.IsDialogOpen() && !bridge_.IsCursorActive();
+            if (g_dailyCaseTracker.BeginAttempt(dailySession, settingsManager_.Get().auto_daily_case, dailyReady, dailyNow)) {
+                const bool sent = bridge_.SendCommand("/dailycase");
+                g_dailyCaseTracker.FinishAttempt(dailySession, sent, dailyNow);
+                if (sent) bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} Dein Daily-Case wurde angefordert.");
+            }
             RefreshClaimsAccess();
             forumBrowser_.Update();
             sprays_.Update();
@@ -1186,7 +1062,6 @@ public:
             speedometerManager_.Update();
             SyncOnlineRuntimeContext();
             inputManager_.Initialize();
-            UpdateVoice();
             inputManager_.Update();
             interfaceEditor_.ApplyCurrentPreset();
             if (const auto* preset = interfaceEditor_.GetPreset(interfaceEditor_.GetActivePreset())) {
@@ -1342,7 +1217,6 @@ public:
 
             rssFeedManager_.Shutdown();
             onlinePlayerInfoService_.Shutdown();
-            if (g_voice.engine) { g_voice.engine->Shutdown(); delete g_voice.engine; g_voice.engine = nullptr; }
 
             keybinder::Logger::Info("Phase 1: Saving %zu keybind(s) and settings to unified config", keybindManager_.Count());
             if (!keybindManager_.Save(&settingsManager_)) {
@@ -1432,11 +1306,6 @@ private:
     static std::string CurrentTourIdentity();
     static std::string CurrentWantedSession();
     static std::string CurrentFactionTourSession(keybinder::FactionRole role);
-    static void UpdateVoice();
-    static void RenderVoice();
-    static bool VoiceInputAvailable();
-    static bool VoiceModifiersDown();
-    static bool EnsureVoiceEngine();
     static const std::vector<keybinder::GpsEntry>& ClaimsTourPoints();
     static std::string claimsSessionIdentity_;
     static std::chrono::steady_clock::time_point nextClaimsAccessRefresh_;
@@ -1487,348 +1356,6 @@ keybinder::ForumBrowser Keybinder::forumBrowser_{};
 keybinder::SpeedometerManager Keybinder::speedometerManager_{};
 keybinder::SpeedometerUI Keybinder::speedometerUI_{};
 Keybinder plugin_instance{};
-
-bool Keybinder::EnsureVoiceEngine() {
-    if (g_voice.engine) return true;
-    try { g_voice.engine = new keybinder::VoiceEngine(); }
-    catch (...) {
-        g_voice.status = "Sprachdienst konnte nicht gestartet werden.";
-        g_voice.visibleUntil = GetTickCount64() + 4000;
-        bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} " + g_voice.status);
-        return false;
-    }
-    return true;
-}
-
-bool Keybinder::VoiceModifiersDown() {
-    const auto& s = settingsManager_.Get();
-    const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    return down(VK_MENU) == s.voice_ptt_alt && down(VK_CONTROL) == s.voice_ptt_ctrl
-        && down(VK_SHIFT) == s.voice_ptt_shift;
-}
-
-bool Keybinder::VoiceInputAvailable() {
-    const auto& settings = settingsManager_.Get();
-    if (settings.voice_ptt_key == settings.ui_toggle_hotkey || settings.voice_ptt_key == settings.quickmap_hotkey) return false;
-    if (CurrentTourIdentity().empty() || g_voice.afk.load(std::memory_order_acquire)
-        || bridge_.IsChatOpen() || bridge_.IsDialogOpen() || bridge_.IsCursorActive()
-        || overlay_.IsVisible() || quickMap_.IsVisible() || forumBrowser_.IsOpen()
-        || gps_.IsListOpen() || sprays_.IsOpen() || mainWindowUI_.IsVoiceMoveModeActive()
-        || onlineOverlayRenderer_.IsPersistentOverlayMoveModeActive() || interfaceEditor_.IsElementMoveModeActive()) return false;
-    auto* device = overlay_.GetDevice();
-    D3DDEVICE_CREATION_PARAMETERS parameters{};
-    if (!device || FAILED(device->GetCreationParameters(&parameters)) || !parameters.hFocusWindow) return false;
-    return GetForegroundWindow() == parameters.hFocusWindow && !IsIconic(parameters.hFocusWindow);
-}
-
-void Keybinder::UpdateVoice() {
-    const auto& settings = settingsManager_.Get();
-    const auto identity = CurrentTourIdentity();
-    if (identity != g_voice.knownSession) {
-        if (g_voice.engine) g_voice.engine->CancelListening();
-        g_voice.afk.store(false, std::memory_order_release);
-        g_voice.onDuty.store(false, std::memory_order_release);
-        g_voice.pressed = g_voice.waiting = false;
-        g_voice.pttArmed = false;
-        g_voice.micTest = g_voice.micHeld = false;
-        g_voice.generation = 0;
-        g_voice.knownSession = identity;
-    }
-    const bool available = settings.voice_enabled && VoiceInputAvailable();
-    const auto factionRole = keybinder::ClassifyFaction(bridge_.GetLocalFaction());
-    const bool police = !identity.empty() && factionRole == keybinder::FactionRole::Police;
-    const bool dispatchAllowed = police && settings.voice_enabled && settings.voice_dispatch_enabled
-        && (!settings.voice_dispatch_duty_only || g_voice.onDuty.load(std::memory_order_acquire));
-    if (!identity.empty() && factionRole != keybinder::FactionRole::Unknown
-        && factionRole != keybinder::FactionRole::Police && settings.voice_dispatch_enabled) {
-        settingsManager_.GetMutable().voice_dispatch_enabled = false;
-        keybindManager_.Save(&settingsManager_);
-    }
-    if (!dispatchAllowed && bridge_.GetVoiceDispatchFlow().IsActive()) bridge_.CancelVoiceDispatch();
-    if (bridge_.GetVoiceDispatchFlow().GetStage() == keybinder::VoiceDispatchFlow::Stage::AwaitConfirmation) {
-        const int confirmKey = settings.voice_dispatch_confirm_key;
-        if (available && confirmKey > 0 && confirmKey < 256 && !(GetAsyncKeyState(confirmKey) & 0x8000))
-            g_voice.confirmLatch.Observe(true, false);
-        else if (!available) g_voice.confirmLatch.Observe(false, true);
-    } else g_voice.confirmLatch.Reset();
-    if (g_voice.cancelRequested) {
-        bridge_.CancelVoiceDispatch();
-        g_voice.status = "Vorgang abgebrochen."; g_voice.visibleUntil = GetTickCount64() + 3000;
-        if (g_voice.engine && settings.voice_dispatch_tts_enabled) g_voice.engine->Speak(g_voice.status, settings.voice_dispatch_volume, settings.voice_speaker_id, settings.voice_dispatch_radio_filter);
-        g_voice.cancelRequested = false;
-    }
-    if (g_voice.confirmRequested) {
-        if (dispatchAllowed && available && bridge_.ConfirmVoiceDispatch()) {
-            g_voice.status = "Bestätigung erhalten.";
-            if (g_voice.engine && settings.voice_dispatch_sounds_enabled) g_voice.engine->PlaySignal(keybinder::VoiceSignal::Confirm, settings.voice_dispatch_volume);
-            if (g_voice.engine && settings.voice_dispatch_tts_enabled) g_voice.engine->Speak("Vorgang bestätigt.", settings.voice_dispatch_volume, settings.voice_speaker_id, settings.voice_dispatch_radio_filter);
-        }
-        g_voice.confirmRequested = false;
-    }
-    if (g_voice.micTest && !overlay_.IsVisible()) {
-        g_voice.micHeld = false;
-        mainWindowUI_.StopVoiceMicTest();
-        if (g_voice.engine) g_voice.engine->CancelListening();
-        g_voice.micHeld = g_voice.micTest = g_voice.waiting = false;
-        g_voice.generation = 0;
-    }
-    const int key = settings.voice_ptt_key;
-    const bool triggerDown = key > 0 && key < 256 && (GetAsyncKeyState(key) & 0x8000);
-    const bool held = triggerDown && VoiceModifiersDown();
-    if (!available) g_voice.pttArmed = false;
-    else if (!triggerDown) g_voice.pttArmed = true;
-    const auto now = GetTickCount64();
-    if (!available && !g_voice.micTest && (g_voice.pressed || g_voice.waiting)) {
-        if (g_voice.engine) g_voice.engine->CancelListening();
-        g_voice.pressed = g_voice.waiting = false;
-        g_voice.generation = 0;
-        g_voice.status = "Vorgang abgebrochen.";
-        g_voice.visibleUntil = now + 2500;
-    }
-    if (available && held && g_voice.pttArmed && !g_voice.pressed && !g_voice.waiting
-        && !bridge_.GetVoiceDispatchFlow().IsActive()) {
-        g_voice.pttArmed = false;
-        std::vector<std::string> phrases;
-        for (const auto& bind : keybindManager_.GetAll()) {
-            if (!bind.enabled || !bind.voiceEnabled || bind.actions.empty()) continue;
-            phrases.push_back(bind.name);
-            phrases.insert(phrases.end(), bind.voiceAliases.begin(), bind.voiceAliases.end());
-        }
-        g_voice.pressed = true;
-        g_voice.session = identity;
-        g_voice.dispatchTargets.clear(); g_voice.dispatchOffences.clear();
-        if (dispatchAllowed) {
-            for (const auto& player : bridge_.GetVoiceDispatchPlayers()) {
-                g_voice.dispatchTargets.push_back(player.second);
-                g_voice.dispatchTargets.push_back(std::to_string(player.first));
-            }
-            for (const char* offence : keybinder::kVoiceWantedOffences) g_voice.dispatchOffences.emplace_back(offence);
-        }
-        g_voice.recognized.clear(); g_voice.bind.clear(); g_voice.level = 0.0f;
-        g_voice.recognizedConfidence = -2; g_voice.recognizedProposal = false;
-        g_voice.visibleUntil = now + 3000;
-        if (phrases.empty() && (g_voice.dispatchTargets.empty() || g_voice.dispatchOffences.empty())) {
-            g_voice.status = "Keine Sprachbefehle freigegeben.";
-        } else {
-            if (EnsureVoiceEngine()) {
-                if (settings.voice_sounds_enabled || (dispatchAllowed && settings.voice_dispatch_sounds_enabled))
-                    g_voice.engine->PlaySignal(keybinder::VoiceSignal::Begin,
-                        dispatchAllowed ? settings.voice_dispatch_volume : settings.voice_tts_volume);
-                g_voice.generation = g_voice.engine->StartListening(phrases, settings.voice_mic_id,
-                    g_voice.dispatchTargets, g_voice.dispatchOffences);
-                g_voice.status = "Mikrofon wird vorbereitet – bitte warten ...";
-            }
-        }
-    } else if (g_voice.pressed && (!held || !available)) {
-        g_voice.pressed = false;
-        if (available && g_voice.engine && g_voice.generation) {
-            g_voice.engine->StopListening();
-            g_voice.waiting = true;
-            g_voice.status = "Verarbeite Sprachbefehl ...";
-            g_voice.visibleUntil = now + 5000;
-        }
-    }
-    if (g_voice.waiting && now >= g_voice.visibleUntil) {
-        g_voice.engine->CancelListening();
-        g_voice.waiting = false; g_voice.generation = 0;
-        g_voice.micTest = false;
-        g_voice.status = "Sprachbefehl nicht erkannt.";
-        g_voice.visibleUntil = now + 2500;
-    }
-    if (g_voice.engine) {
-        keybinder::VoiceEvent event;
-        while (g_voice.engine->PollEvent(event)) {
-            if (event.type == keybinder::VoiceEvent::Type::Devices) {
-                std::vector<std::pair<std::string, std::string>> microphones, voices;
-                for (const auto& item : event.microphones) microphones.emplace_back(item.id, item.name);
-                for (const auto& item : event.voices) voices.emplace_back(item.id, item.name);
-                mainWindowUI_.SetVoiceDevices(microphones, voices);
-                continue;
-            }
-            if (event.type == keybinder::VoiceEvent::Type::Error && event.generation == 0) {
-                g_voice.status = event.text; g_voice.visibleUntil = now + 4000;
-                continue;
-            }
-            if (!g_voice.generation || event.generation != g_voice.generation) continue;
-            if (event.type == keybinder::VoiceEvent::Type::Level) { g_voice.level = event.level; continue; }
-            if (event.type == keybinder::VoiceEvent::Type::Interference) {
-                if (g_voice.pressed && !event.text.empty()) g_voice.status = "Audiohinweis: " + event.text;
-                continue; // A hint is never a recognition result.
-            }
-            if (event.type == keybinder::VoiceEvent::Type::Listening) { g_voice.status = "Mikrofon bereit – jetzt sprechen."; continue; }
-            if (event.type == keybinder::VoiceEvent::Type::PhraseReady) {
-                if (g_voice.pressed) g_voice.status = event.confidence >= settings.voice_confidence
-                    ? "Erkannt – Taste loslassen."
-                    : "Sicherheit zu niedrig – Taste loslassen.";
-                continue;
-            }
-            if (event.type == keybinder::VoiceEvent::Type::Error) {
-                g_voice.micHeld = false;
-                mainWindowUI_.StopVoiceMicTest();
-                g_voice.micTest = false;
-                g_voice.status = event.text; g_voice.waiting = false; g_voice.generation = 0;
-                g_voice.visibleUntil = now + 4000;
-                bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} " + event.text);
-                continue;
-            }
-            if (!g_voice.waiting) continue;
-            g_voice.waiting = false; g_voice.generation = 0; g_voice.level = 0.0f;
-            if (!g_voice.micTest && (settings.voice_sounds_enabled || (dispatchAllowed && settings.voice_dispatch_sounds_enabled)))
-                g_voice.engine->PlaySignal(keybinder::VoiceSignal::End,
-                    dispatchAllowed ? settings.voice_dispatch_volume : settings.voice_tts_volume);
-            g_voice.recognized = event.text;
-            g_voice.recognizedConfidence = event.confidence;
-            g_voice.recognizedProposal = event.type != keybinder::VoiceEvent::Type::Recognized
-                || event.confidence < settings.voice_confidence;
-            if (g_voice.micTest) {
-                g_voice.micTest = false;
-                g_voice.status = event.type == keybinder::VoiceEvent::Type::Recognized
-                    ? "Mikrofontest: Sprache erkannt." : "Mikrofontest beendet.";
-                g_voice.visibleUntil = now + 2500;
-                continue;
-            }
-            const auto* bind = event.type == keybinder::VoiceEvent::Type::Recognized
-                && event.confidence >= settings.voice_confidence && available && identity == g_voice.session
-                ? keybindManager_.FindUniqueVoiceBind(event.text) : nullptr;
-            int dispatchMatches = 0;
-            bool bindAccepted = false;
-            std::string target, offence;
-            if (event.type == keybinder::VoiceEvent::Type::Recognized && event.confidence >= settings.voice_confidence
-                && available && identity == g_voice.session && dispatchAllowed
-                && event.text.size() > 7 && EqualVoiceText(event.text.substr(0, 6), "Wanted") && event.text[6] == ' ') {
-                const std::string remainder = event.text.substr(7);
-                for (const auto& candidate : g_voice.dispatchOffences) {
-                    if (remainder.size() <= candidate.size() || remainder[remainder.size() - candidate.size() - 1] != ' ') continue;
-                    if (!EqualVoiceText(remainder.substr(remainder.size() - candidate.size()), candidate)) continue;
-                    const std::string possibleTarget = remainder.substr(0, remainder.size() - candidate.size() - 1);
-                    for (const auto& item : g_voice.dispatchTargets) {
-                        if (!EqualVoiceText(possibleTarget, item)) continue;
-                        ++dispatchMatches; target = item; offence = candidate;
-                    }
-                }
-            }
-            const bool wantedPhrase = event.text.size() > 7 && EqualVoiceText(event.text.substr(0, 6), "Wanted") && event.text[6] == ' ';
-            if (event.type != keybinder::VoiceEvent::Type::Recognized)
-                g_voice.status = event.ambiguous ? "Mehrere Sprachbefehle erkannt. Bitte nur einen sprechen."
-                    : "Sprachbefehl nicht erkannt. Bitte erneut versuchen.";
-            else if (event.confidence < settings.voice_confidence)
-                g_voice.status = "Windows ist bei diesem Vorschlag unsicher. Bitte erneut sprechen.";
-            else if (!available || identity != g_voice.session)
-                g_voice.status = "Sprachbefehl abgebrochen: Spielstatus hat sich geändert.";
-            else if (bind && dispatchMatches) g_voice.status = "Sprachbefehl ist mehrdeutig.";
-            else if (dispatchMatches == 1) {
-                std::string error;
-                if (settings.voice_test_mode) g_voice.status = "Test erkannt; keine Wanted-Vergabe vorbereitet.";
-                else if (bridge_.RequestVoiceDispatch(event.text, target, offence, true,
-                        static_cast<unsigned long>(settings.voice_dispatch_timeout_seconds) * 1000, error)) {
-                    g_voice.confirmLatch.Reset();
-                    g_voice.status = "Warte auf Bestätigung ...";
-                    g_voice.bind = "SAPD Voice Dispatch";
-                    bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} Sprachbefehl erkannt. Warte auf Bestätigung.");
-                    bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} Drücke " + VoiceKeyName(settings.voice_dispatch_confirm_key) + ", um die Wanted-Vergabe zu bestätigen.");
-                    if (settings.voice_dispatch_tts_enabled) g_voice.engine->Speak("Warte auf Bestätigung.", settings.voice_dispatch_volume, settings.voice_speaker_id, settings.voice_dispatch_radio_filter);
-                } else g_voice.status = error;
-            }
-            else if (dispatchMatches > 1) g_voice.status = "Spieler oder Tatbestand ist nicht eindeutig.";
-            else if (!bind && wantedPhrase && !dispatchAllowed) g_voice.status = "SAPD-Funk ist nicht verfügbar oder nicht aktiviert.";
-            else if (!bind && wantedPhrase) g_voice.status = "Spieler oder Tatbestand nicht gefunden. Bitte erneut sprechen.";
-            else if (!bind) g_voice.status = "Kein eindeutig freigegebener Bind für diesen Sprachbefehl.";
-            else if (!keybinder::AreVoiceActionsAllowed(bind->actions))
-                g_voice.status = "Dieser Bind enthält Aktionen, die per Sprache nicht unterstützt werden.";
-            else if (executor_.IsExecuting()) g_voice.status = "Ein anderer Bind läuft bereits.";
-            else {
-                g_voice.bind = bind->name;
-                bindAccepted = true;
-                if (settings.voice_test_mode) g_voice.status = "Test erkannt; keine Aktion ausgeführt.";
-                else { executor_.Execute(bind->actions); g_voice.status = "Sprachbefehl ausgeführt."; }
-            }
-            if (g_voice.bind.empty() && !g_voice.status.empty())
-                bridge_.SendLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} " + g_voice.status);
-            g_voice.visibleUntil = now + 3500;
-            if (settings.voice_history_enabled) {
-                std::time_t stamp = std::time(nullptr); std::tm local{}; localtime_s(&local, &stamp);
-                char time[16]{}; std::strftime(time, sizeof(time), "%H:%M:%S", &local);
-                mainWindowUI_.AddVoiceHistory(std::string(time) + " | " + g_voice.recognized + " | " + g_voice.bind
-                    + " | Sicherheit " + std::to_string(event.confidence) + " | " + g_voice.status);
-            }
-            if (settings.voice_tts_enabled && dispatchMatches == 0) g_voice.engine->Speak(g_voice.status, settings.voice_tts_volume, settings.voice_speaker_id);
-            if (dispatchMatches == 0 && settings.voice_sounds_enabled)
-                g_voice.engine->PlaySignal(bindAccepted ? keybinder::VoiceSignal::Confirm : keybinder::VoiceSignal::Error, settings.voice_tts_volume);
-        }
-    }
-    mainWindowUI_.SetVoiceStatus(g_voice.status, g_voice.recognized, g_voice.bind, g_voice.level);
-}
-
-void Keybinder::RenderVoice() {
-    auto& settings = settingsManager_.GetMutable();
-    const bool moving = mainWindowUI_.IsVoiceMoveModeActive();
-    const auto& dispatch = bridge_.GetVoiceDispatchFlow();
-    const bool pending = dispatch.IsActive() && keybinder::IsPoliceMember(bridge_.GetLocalFaction());
-    if (!moving && (!settings.voice_overlay_enabled || (!g_voice.pressed && !g_voice.waiting && !pending && GetTickCount64() >= g_voice.visibleUntil))) return;
-    const auto* viewport = ImGui::GetMainViewport();
-    if (!viewport) return;
-    const float scale = (std::clamp)(settings.voice_overlay_scale, 0.5f, 2.0f);
-    const float width = 300.0f * scale;
-    ImVec2 position(settings.voice_overlay_x < 0 ? viewport->Pos.x + viewport->Size.x - width - 18.0f : settings.voice_overlay_x,
-        settings.voice_overlay_y < 0 ? viewport->Pos.y + 160.0f : settings.voice_overlay_y);
-    ImGui::SetNextWindowPos(position, moving ? ImGuiCond_Appearing : ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(width, 0));
-    ImGui::SetNextWindowBgAlpha(0.85f);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize
-        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
-    if (!moving) flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
-    if (ImGui::Begin("##VoiceOverlay", nullptr, flags)) {
-        ImGui::SetWindowFontScale(scale);
-        const auto icon = ImGui::GetCursorScreenPos();
-        auto* iconDraw = ImGui::GetWindowDrawList();
-        const ImU32 iconColor = IM_COL32(51, 204, 255, 255);
-        iconDraw->AddRectFilled(ImVec2(icon.x + 5.0f * scale, icon.y + 1.0f * scale),
-            ImVec2(icon.x + 11.0f * scale, icon.y + 12.0f * scale), iconColor, 3.0f * scale);
-        iconDraw->AddLine(ImVec2(icon.x + 8.0f * scale, icon.y + 12.0f * scale),
-            ImVec2(icon.x + 8.0f * scale, icon.y + 16.0f * scale), iconColor, 1.5f * scale);
-        iconDraw->AddLine(ImVec2(icon.x + 4.0f * scale, icon.y + 16.0f * scale),
-            ImVec2(icon.x + 12.0f * scale, icon.y + 16.0f * scale), iconColor, 1.5f * scale);
-        ImGui::Dummy(ImVec2(18.0f * scale, 18.0f * scale));
-        ImGui::SameLine();
-        ImGui::TextUnformatted(pending ? "SAPD Voice Dispatch" : "Sprachsteuerung");
-        ImGui::Separator();
-        ImGui::TextWrapped("%s", moving ? "Verschieben; ESC speichert." : g_voice.status.c_str());
-        const ImVec2 waveStart = ImGui::GetCursorScreenPos();
-        const float waveWidth = ImGui::GetContentRegionAvail().x;
-        const float waveHeight = 24.0f * scale;
-        auto* waveDraw = ImGui::GetWindowDrawList();
-        const float level = (std::clamp)(g_voice.level, 0.0f, 1.0f);
-        constexpr int bars = 24;
-        for (int i = 0; i < bars; ++i) {
-            const float envelope = 0.35f + 0.65f * std::abs(std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f + i * 0.65f));
-            const float height = (2.0f + level * (waveHeight - 2.0f) * envelope);
-            const float x = waveStart.x + i * waveWidth / bars;
-            waveDraw->AddRectFilled(ImVec2(x, waveStart.y + (waveHeight - height) * 0.5f),
-                ImVec2(x + (std::max)(1.0f, waveWidth / bars - 3.0f), waveStart.y + (waveHeight + height) * 0.5f),
-                IM_COL32(51, 204, 255, 230), 2.0f);
-        }
-        ImGui::Dummy(ImVec2(waveWidth, waveHeight));
-        if (!g_voice.recognized.empty()) {
-            ImGui::TextWrapped(g_voice.recognizedProposal ? "Vorschlag: %s" : "Erkannt: %s", g_voice.recognized.c_str());
-            if (g_voice.recognizedConfidence >= -1 && g_voice.recognizedConfidence <= 1) {
-                const char* confidence = g_voice.recognizedConfidence < 0 ? "Niedrig" :
-                    (g_voice.recognizedConfidence == 0 ? "Normal" : "Hoch");
-                ImGui::Text("Sicherheit: %s", confidence);
-            }
-        }
-        if (!g_voice.bind.empty()) ImGui::TextWrapped("Bind: %s", g_voice.bind.c_str());
-        if (pending) {
-            ImGui::TextWrapped("Spieler: %s (%d)", dispatch.PlayerName().c_str(), dispatch.PlayerId());
-            ImGui::TextWrapped("Tatbestand: %s", dispatch.Offence().c_str());
-            if (dispatch.GetStage() == keybinder::VoiceDispatchFlow::Stage::AwaitConfirmation) {
-                ImGui::TextWrapped("Warte auf Bestätigung: %s", VoiceKeyName(settings.voice_dispatch_confirm_key).c_str());
-                ImGui::Text("Verbleibend: %u s", (dispatch.RemainingMs(GetTickCount()) + 999u) / 1000u);
-            } else ImGui::TextUnformatted("Serverdialog wird geprüft ...");
-        }
-        if (moving) { const auto p = ImGui::GetWindowPos(); settings.voice_overlay_x = p.x; settings.voice_overlay_y = p.y; }
-    }
-    ImGui::End();
-}
 
 std::string Keybinder::ResolveCurrentLocalFaction() {
     if (g_shutdown_phase.load() != 0) return {};

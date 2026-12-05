@@ -2,12 +2,8 @@
 setlocal
 pushd "%~dp0.." || exit /b 2
 if not defined NLBINDER_PYTHON set "NLBINDER_PYTHON=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
-if /i "%~1"=="prepare" goto run
-if /i "%~1"=="export" goto run
-popd
-exit /b 2
-:run
-"%NLBINDER_PYTHON%" "%~dp0export_voice_hotfix2.py" %1
+if /i not "%~1"=="prepare" if /i not "%~1"=="export" (popd & exit /b 2)
+"%NLBINDER_PYTHON%" "%~dp0export_winter.py" %1
 set "NLBINDER_RESULT=%ERRORLEVEL%"
 popd
 exit /b %NLBINDER_RESULT%

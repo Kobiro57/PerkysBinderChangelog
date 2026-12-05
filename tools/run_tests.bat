@@ -97,10 +97,9 @@ set "KEYBINDER_TEST_RSP=%~dp0..\build\KeybinderTests.rsp"
     echo "%~dp0..\tests\StartupStatsSyncTests.cpp"
     echo "%~dp0..\tests\StatsDialogRPCAdapterTests.cpp"
     echo "%~dp0..\tests\SpeedTicketFlowTests.cpp"
-    echo "%~dp0..\tests\VoiceDispatchFlowTests.cpp"
-    echo "%~dp0..\tests\VoiceSapiStreamTests.cpp"
-    echo "%~dp0..\tests\VoiceEngineTests.cpp"
-    echo "%~dp0..\tests\VoiceRadioFilterTests.cpp"
+
+
+
     echo "%~dp0..\tests\WeaponIconManagerTests.cpp"
     echo "%~dp0..\tests\NativeHudEditorTests.cpp"
     echo "%~dp0..\tests\InterfaceLayoutSettingsTests.cpp"
@@ -127,10 +126,10 @@ set "KEYBINDER_TEST_RSP=%~dp0..\build\KeybinderTests.rsp"
     echo "%~dp0..\\src\\StartupStatsSync.cpp"
     echo "%~dp0..\\src\\JobSkillsSync.cpp"
     echo "%~dp0..\\src\\SpeedTicketFlow.cpp"
-    echo "%~dp0..\\src\\VoiceDispatchFlow.cpp"
-    echo "%~dp0..\src\VoiceEngine.cpp"
-    echo "%~dp0..\src\VoiceRadioFilter.cpp"
-    echo "%~dp0..\\src\\VoiceDispatchBridge.cpp"
+
+
+
+
     echo "%~dp0..\\src\\SpeedTicketBridge.cpp"
     echo "%~dp0..\src\NearbyWantedLabels.cpp"
     echo "%~dp0..\\src\\WeaponIconManager.cpp"
@@ -201,7 +200,7 @@ set "KEYBINDER_TEST_RSP=%~dp0..\build\KeybinderTests.rsp"
     echo "%~dp0..\include\imgui-1.92.7\backends\imgui_impl_dx9.cpp"
     echo "%~dp0..\include\imgui-1.92.7\backends\imgui_impl_win32.cpp"
     echo "%~dp0..\include\imgui-1.92.7\misc\cpp\imgui_stdlib.cpp"
-    echo "%~dp0..\build\KeybinderTests.res" /link user32.lib winhttp.lib xaudio2.lib ole32.lib advapi32.lib shell32.lib sapi.lib winmm.lib
+    echo "%~dp0..\build\KeybinderTests.res" /link user32.lib winhttp.lib xaudio2.lib ole32.lib advapi32.lib shell32.lib winmm.lib
 ) > "%KEYBINDER_TEST_RSP%"
 cl.exe @"%KEYBINDER_TEST_RSP%"
 if %ERRORLEVEL% NEQ 0 (

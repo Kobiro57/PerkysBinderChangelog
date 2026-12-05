@@ -1,5 +1,6 @@
 #include "../include/OnlineOverlayController.h"
 #include "../include/WantedPresentation.h"
+#include "../include/LocalFactionAccess.h"
 #ifndef KEYBINDER_TESTING
 #include "CWorld.h"
 #include "CPlayerInfo.h"
@@ -141,6 +142,7 @@ OnlineGameOverlayState OnlineOverlayController::CaptureGameState(SAMPBridge* bri
     auto* pool = netGame->GetPlayerPool();
     if (pool == nullptr) return state;
     state.connected = true;
+    state.policeMember = IsPoliceMember(bridge->GetLocalFaction());
 
     // Wanted rows may include ourselves too. IDs always come from the current
     // SA-MP pool; the web API's player ID can be an account ID instead.
@@ -523,7 +525,7 @@ void OnlineOverlayController::UpdateGangsOverlay() {
 }
 
 void OnlineOverlayController::UpdateWantedOverlay() {
-    if (!wantedOverlayEnabled_ || dataManager_ == nullptr) {
+    if (!wantedOverlayEnabled_ || dataManager_ == nullptr || !gameState_.connected || !gameState_.policeMember) {
         wantedOverlay_.visible = false;
         return;
     }

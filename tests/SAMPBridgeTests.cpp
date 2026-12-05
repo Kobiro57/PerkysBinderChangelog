@@ -911,38 +911,6 @@ bool TestWantedRefreshRespectsRolesInputAndSessionBoundaries() {
     return true;
 }
 
-bool TestWantedRefreshWaitsForVoiceDispatch() {
-    CombatSoundContext context;
-    auto hooks = context.BuildCombatHooks();
-    hooks.getLocalPlayerName = [] { return std::string("Officer"); };
-    hooks.getPlayerName = [](int id) { return id == 7 ? std::string("Lesch") : std::string(); };
-    hooks.isStartupStatsReady = [] { return false; };
-    hooks.isStartupJobSkillsReady = [] { return false; };
-    SAMPBridge::SetTestingHooks(hooks);
-    SAMPBridge bridge;
-    bool needed = false;
-    bridge.SetLocalFactionProvider([] { return std::string("SAPD"); });
-    bridge.SetVoiceDispatchAccessProvider([] { return true; });
-    bridge.SetWantedDetailsNeededProvider([&] { return needed; });
-    bridge.SetWantedRefreshEnabled(true);
-    ASSERT_TRUE(bridge.Initialize());
-    bridge.Update();
-    std::string error;
-    ASSERT_TRUE(bridge.RequestVoiceDispatch("Wanted Lesch Raub", "Lesch", "Raub", true, 10000, error));
-    needed = true;
-    bridge.Update();
-    ASSERT_TRUE(context.serverMessages.empty()); // No /wanteds during the confirmation countdown.
-    ASSERT_TRUE(bridge.ConfirmVoiceDispatch());
-    bridge.Update();
-    ASSERT_EQ(context.serverMessages, std::vector<std::string>{"/su"}); // Nor before the catalogue arrives.
-    bridge.CancelVoiceDispatch();
-    bridge.Update();
-    ASSERT_EQ(context.serverMessages, (std::vector<std::string>{"/su", "/wanteds"}));
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-    return true;
-}
-
 bool TestDetectiveMessagesAndCheckpointsDoNotSendAutomaticRadio() {
     for (const std::string faction : {"SAPD", "LSPD"}) {
         CombatSoundContext context;
@@ -2706,7 +2674,7 @@ int RunSAMPBridgeTests() {
     RUN_TEST(TestJobChatAdapterLifecycleHooksAreWired);
     RUN_TEST(TestWantedRefreshHidesOnlyItsOwnTrustedResponseAndKeepsManualListsVisible);
     RUN_TEST(TestWantedRefreshRespectsRolesInputAndSessionBoundaries);
-    RUN_TEST(TestWantedRefreshWaitsForVoiceDispatch);
+
     RUN_TEST(TestDetectiveMessagesAndCheckpointsDoNotSendAutomaticRadio);
     RUN_TEST(TestTrackedIncomeShowsLocalKeybinderMessage);
     RUN_TEST(TestDamageLogAhkBlueprintReportsDirectServerLossWithoutRpc);

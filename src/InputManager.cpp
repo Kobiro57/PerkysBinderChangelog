@@ -235,13 +235,6 @@ void InputManager::ClearTransientInputState() {
     pendingEarlyActions_.clear();
 }
 
-void InputManager::ConsumeEarlyKeyEvent(int key) {
-    if (!IsValidEarlyKey(key)) return;
-    earlyWindowKeyDown_[key] = true;
-    earlyHandledKeys_[key] = true;
-    earlySuppressedKeys_[key] = true;
-}
-
 void InputManager::ApplyEarlySuppressedKeys() const {
     for (unsigned int key = 0; key < earlySuppressedKeys_.size(); ++key) {
         if (earlySuppressedKeys_[key]) {

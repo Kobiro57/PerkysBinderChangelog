@@ -336,6 +336,12 @@ bool TestEmbeddedJobEarningsWithGermanThousandsSeparator() {
         ASSERT_EQ(bonus[0].jobId, definition.id);
         ASSERT_EQ(bonus[0].type, std::string("earning"));
         ASSERT_EQ(bonus[0].amount, 2940);
+        const auto skill = parser.Parse(BuildChatEvent(definition.name +
+            ": Du hast deinen Job-Skill auf 123 verbessert.", definition.name), snapshot);
+        ASSERT_EQ(skill.size(), static_cast<std::size_t>(1));
+        ASSERT_EQ(skill[0].jobId, definition.id);
+        ASSERT_EQ(skill[0].type, std::string("skill_level_absolute"));
+        ASSERT_EQ(skill[0].level, 123);
     }
     ASSERT_TRUE(parser.Parse(BuildChatEvent(
         "Holzfäller: Für das erfolgreiche Beenden deiner Tätigkeit erhältst du 2.94$ zum nächsten Zahltag.",

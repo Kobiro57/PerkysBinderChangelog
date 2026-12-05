@@ -266,7 +266,7 @@ std::string NormalizeThemeName(std::string themeName) {
         return static_cast<char>(std::tolower(ch));
     });
 
-    if (themeName == "classic" || themeName == "dark") {
+    if (themeName == "classic" || themeName == "dark" || themeName == "standard") {
         return "Dark";
     }
 
@@ -284,6 +284,10 @@ std::string NormalizeThemeName(std::string themeName) {
 
     if (themeName == "forest") {
         return "Forest";
+    }
+
+    if (themeName == "christmas" || themeName == "weihnachten") {
+        return "Weihnachten";
     }
 
     return kDefaultThemeName;
@@ -742,6 +746,13 @@ SettingsManager::SettingsManager()
     settings_.online_event_placeholders = MakeDefaultEventPlaceholders();
 }
 
+bool SettingsManager::InitializeHolidayThemeIfNeeded() {
+    if (settings_.theme_holiday_initialized) return false;
+    settings_.theme_name = "Weihnachten";
+    settings_.theme_holiday_initialized = true;
+    return true;
+}
+
 float SettingsManager::ClampScale(float scale) {
     if (!std::isfinite(scale)) {
         return 1.0f;
@@ -767,43 +778,6 @@ bool SettingsManager::LoadFromJson(const std::string& json_content) {
         Logger::Info("[SettingsManager] No settings in config; using defaults");
         return true;
     }
-
-    // Missing voice fields preserve opt-in defaults for existing profiles.
-    ParseBoolField(json_content, "\"voice_enabled\"", settings_.voice_enabled);
-    ParseIntField(json_content, "\"voice_ptt_key\"", settings_.voice_ptt_key);
-    ParseBoolField(json_content, "\"voice_ptt_alt\"", settings_.voice_ptt_alt);
-    ParseBoolField(json_content, "\"voice_ptt_ctrl\"", settings_.voice_ptt_ctrl);
-    ParseBoolField(json_content, "\"voice_ptt_shift\"", settings_.voice_ptt_shift);
-    ParseBoolField(json_content, "\"voice_test_mode\"", settings_.voice_test_mode);
-    ParseBoolField(json_content, "\"voice_overlay_enabled\"", settings_.voice_overlay_enabled);
-    ParseBoolField(json_content, "\"voice_tts_enabled\"", settings_.voice_tts_enabled);
-    ParseIntField(json_content, "\"voice_tts_volume\"", settings_.voice_tts_volume);
-    ParseBoolField(json_content, "\"voice_sounds_enabled\"", settings_.voice_sounds_enabled);
-    ParseIntField(json_content, "\"voice_confidence\"", settings_.voice_confidence);
-    ParseStringField(json_content, "\"voice_mic_id\"", settings_.voice_mic_id);
-    ParseStringField(json_content, "\"voice_speaker_id\"", settings_.voice_speaker_id);
-    ParseBoolField(json_content, "\"voice_history_enabled\"", settings_.voice_history_enabled);
-    ParseBoolField(json_content, "\"voice_dispatch_enabled\"", settings_.voice_dispatch_enabled);
-    ParseIntField(json_content, "\"voice_dispatch_confirm_key\"", settings_.voice_dispatch_confirm_key);
-    ParseIntField(json_content, "\"voice_dispatch_timeout_seconds\"", settings_.voice_dispatch_timeout_seconds);
-    ParseBoolField(json_content, "\"voice_dispatch_duty_only\"", settings_.voice_dispatch_duty_only);
-    ParseBoolField(json_content, "\"voice_dispatch_sounds_enabled\"", settings_.voice_dispatch_sounds_enabled);
-    ParseIntField(json_content, "\"voice_dispatch_volume\"", settings_.voice_dispatch_volume);
-    ParseBoolField(json_content, "\"voice_dispatch_radio_filter\"", settings_.voice_dispatch_radio_filter);
-    ParseBoolField(json_content, "\"voice_dispatch_tts_enabled\"", settings_.voice_dispatch_tts_enabled);
-    ParseFloatField(json_content, "\"voice_overlay_x\"", settings_.voice_overlay_x);
-    ParseFloatField(json_content, "\"voice_overlay_y\"", settings_.voice_overlay_y);
-    ParseFloatField(json_content, "\"voice_overlay_scale\"", settings_.voice_overlay_scale);
-    settings_.voice_ptt_key = std::clamp(settings_.voice_ptt_key, 1, 255);
-    settings_.voice_dispatch_confirm_key = std::clamp(settings_.voice_dispatch_confirm_key, 1, 255);
-    settings_.voice_dispatch_timeout_seconds = std::clamp(settings_.voice_dispatch_timeout_seconds, 3, 60);
-    settings_.voice_tts_volume = std::clamp(settings_.voice_tts_volume, 0, 100);
-    settings_.voice_dispatch_volume = std::clamp(settings_.voice_dispatch_volume, 0, 100);
-    settings_.voice_confidence = std::clamp(settings_.voice_confidence, 0, 1);
-    if (!std::isfinite(settings_.voice_overlay_x)) settings_.voice_overlay_x = -1.0f;
-    if (!std::isfinite(settings_.voice_overlay_y)) settings_.voice_overlay_y = -1.0f;
-    if (!std::isfinite(settings_.voice_overlay_scale)) settings_.voice_overlay_scale = 1.0f;
-    settings_.voice_overlay_scale = std::clamp(settings_.voice_overlay_scale, 0.5f, 2.0f);
 
     float dpi_scale = settings_.dpi_scale;
     bool auto_detect_dpi = settings_.auto_detect_dpi;
@@ -872,6 +846,7 @@ bool SettingsManager::LoadFromJson(const std::string& json_content) {
     std::string theme_custom_accent = settings_.theme_custom_accent;
     float ui_transparency = settings_.ui_transparency;
     bool found_theme_name = ParseStringField(json_content, "\"theme_name\"", theme_name);
+    ParseBoolField(json_content, "\"theme_holiday_initialized\"", settings_.theme_holiday_initialized);
     ParseStringField(json_content, "\"theme_custom_accent\"", theme_custom_accent);
     const bool found_legacy_theme_selected = json_content.find("\"theme_selected\"") != std::string::npos;
     const bool found_legacy_theme_accent_mode = json_content.find("\"theme_accent_mode\"") != std::string::npos;
@@ -1120,6 +1095,7 @@ bool SettingsManager::LoadFromJson(const std::string& json_content) {
     found_manual_edits = ParseBoolField(json_content, "\"kill_tracker_allow_manual_edits\"", kill_tracker_allow_manual_edits);
     found_auto_hudscalefix = ParseBoolField(json_content, "\"auto_hudscalefix\"", auto_hudscalefix);
     found_auto_engine_start = ParseBoolField(json_content, "\"auto_engine_start\"", auto_engine_start);
+    ParseBoolField(json_content, "\"auto_daily_case\"", settings_.auto_daily_case);
     found_damage_log_enabled = ParseBoolField(json_content, "\"damage_log_enabled\"", damage_log_enabled);
     found_quickmap_enabled = ParseBoolField(json_content, "\"quickmap_enabled\"", quickmap_enabled);
     found_quickmap_hotkey = ParseIntField(json_content, "\"quickmap_hotkey\"", quickmap_hotkey);
@@ -2131,31 +2107,6 @@ std::string SettingsManager::GetSettingsJson() const {
     std::ostringstream oss;
     oss << "  \"settings\": {\n";
     oss << "    \"version\": " << SettingsManager::SETTINGS_VERSION << ",\n";
-    oss << "    \"voice_enabled\": " << (settings_.voice_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_ptt_key\": " << settings_.voice_ptt_key << ",\n";
-    oss << "    \"voice_ptt_alt\": " << (settings_.voice_ptt_alt ? "true" : "false") << ",\n";
-    oss << "    \"voice_ptt_ctrl\": " << (settings_.voice_ptt_ctrl ? "true" : "false") << ",\n";
-    oss << "    \"voice_ptt_shift\": " << (settings_.voice_ptt_shift ? "true" : "false") << ",\n";
-    oss << "    \"voice_test_mode\": " << (settings_.voice_test_mode ? "true" : "false") << ",\n";
-    oss << "    \"voice_overlay_enabled\": " << (settings_.voice_overlay_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_tts_enabled\": " << (settings_.voice_tts_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_tts_volume\": " << settings_.voice_tts_volume << ",\n";
-    oss << "    \"voice_sounds_enabled\": " << (settings_.voice_sounds_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_confidence\": " << settings_.voice_confidence << ",\n";
-    oss << "    \"voice_mic_id\": \"" << EscapeJsonString(settings_.voice_mic_id) << "\",\n";
-    oss << "    \"voice_speaker_id\": \"" << EscapeJsonString(settings_.voice_speaker_id) << "\",\n";
-    oss << "    \"voice_history_enabled\": " << (settings_.voice_history_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_dispatch_enabled\": " << (settings_.voice_dispatch_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_dispatch_confirm_key\": " << settings_.voice_dispatch_confirm_key << ",\n";
-    oss << "    \"voice_dispatch_timeout_seconds\": " << settings_.voice_dispatch_timeout_seconds << ",\n";
-    oss << "    \"voice_dispatch_duty_only\": " << (settings_.voice_dispatch_duty_only ? "true" : "false") << ",\n";
-    oss << "    \"voice_dispatch_sounds_enabled\": " << (settings_.voice_dispatch_sounds_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_dispatch_volume\": " << settings_.voice_dispatch_volume << ",\n";
-    oss << "    \"voice_dispatch_radio_filter\": " << (settings_.voice_dispatch_radio_filter ? "true" : "false") << ",\n";
-    oss << "    \"voice_dispatch_tts_enabled\": " << (settings_.voice_dispatch_tts_enabled ? "true" : "false") << ",\n";
-    oss << "    \"voice_overlay_x\": " << settings_.voice_overlay_x << ",\n";
-    oss << "    \"voice_overlay_y\": " << settings_.voice_overlay_y << ",\n";
-    oss << "    \"voice_overlay_scale\": " << settings_.voice_overlay_scale << ",\n";
     oss << "    \"ui_open_command_primary\": \"" << EscapeJsonString(NormalizeUiOpenCommand(settings_.ui_open_command_primary)) << "\",\n";
     oss << "    \"ui_open_command_secondary\": \"" << EscapeJsonString(NormalizeUiOpenCommand(settings_.ui_open_command_secondary)) << "\",\n";
     oss << "    \"ui_toggle_hotkey\": " << NormalizeUiToggleHotkey(settings_.ui_toggle_hotkey) << ",\n";
@@ -2234,6 +2185,7 @@ std::string SettingsManager::GetSettingsJson() const {
     oss << "    \"kill_tracker_allow_manual_edits\": " << (settings_.kill_tracker_allow_manual_edits ? "true" : "false") << ",\n";
     oss << "    \"auto_hudscalefix\": " << (settings_.auto_hudscalefix ? "true" : "false") << ",\n";
     oss << "    \"auto_engine_start\": " << (settings_.auto_engine_start ? "true" : "false") << ",\n";
+    oss << "    \"auto_daily_case\": " << (settings_.auto_daily_case ? "true" : "false") << ",\n";
     oss << "    \"damage_log_enabled\": " << (settings_.damage_log_enabled ? "true" : "false") << ",\n";
     oss << "    \"quickmap_enabled\": " << (settings_.quickmap_enabled ? "true" : "false") << ",\n";
     oss << "    \"quickmap_hotkey\": " << NormalizeQuickMapHotkey(settings_.quickmap_hotkey) << ",\n";
@@ -2297,6 +2249,7 @@ std::string SettingsManager::GetSettingsJson() const {
     oss << "    \"hitsound_incoming_path\": \"" << EscapeJsonString(settings_.hitsound_incoming_path) << "\",\n";
     oss << "    \"hitsound_incoming_volume\": " << settings_.hitsound_incoming_volume << ",\n";
     oss << "    \"theme_name\": \"" << EscapeJsonString(NormalizeThemeName(settings_.theme_name)) << "\",\n";
+    oss << "    \"theme_holiday_initialized\": " << (settings_.theme_holiday_initialized ? "true" : "false") << ",\n";
     oss << "    \"theme_custom_accent\": \"" << EscapeJsonString(settings_.theme_custom_accent) << "\",\n";
     oss << "    \"ui_transparency\": " << NormalizeUiTransparency(settings_.ui_transparency) << ",\n";
     oss << "    \"rss_enabled\": " << (settings_.rss_enabled ? "true" : "false") << ",\n";

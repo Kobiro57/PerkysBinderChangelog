@@ -116,12 +116,11 @@ bool SAMPBridge::RequestManualStateSynchronization(std::string& error) {
         error = "Du musst eingeloggt und im Spiel sein, um deinen Spielstand zu synchronisieren.";
         return false;
     }
-    if (manualInputOwner_ || IsChatOpen() || IsDialogOpen() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) {
+    if (manualInputOwner_ || IsChatOpen() || IsDialogOpen() || speedTicketFlow_.IsActive()) {
         error = "Bitte beende zuerst die aktuelle Eingabe oder den ge\xC3\xB6" "ffneten Dialog.";
         return false;
     }
-    if ((startupStatsRequested_ && !startupStatsComplete_ && !startupStatsFailed_)
-        || (startupStatsComplete_ && !startupJobSkillsComplete_ && !startupJobSkillsFailed_)) {
+    if (startupStatsRequested_ && !startupStatsComplete_ && !startupStatsFailed_) {
         error = "Die Synchronisation beim Einloggen l\xC3\xA4uft noch. Bitte warte auf ihren Abschluss.";
         return false;
     }
@@ -157,7 +156,6 @@ void SAMPBridge::ObserveStatsCommand(const std::string& cmd) const {
     if (first == std::string::npos) return;
     const std::string command = LowerStatsName(cmd.substr(first, cmd.find_last_not_of(" \t\r\n") - first + 1));
     if (command == "/stats") ownStatsCommandObserved_.store(true, std::memory_order_release);
-    if (command == "/jobskills") ownJobSkillsCommandObserved_.store(true, std::memory_order_release);
 }
 
 void SAMPBridge::InitializeStartupStatsAdapter() {
@@ -172,8 +170,6 @@ void SAMPBridge::CaptureStartupStatsDialog(const keybinder::StatsDialogEvent& ev
     std::lock_guard<std::mutex> lock(startupStatsMutex_);
     if (startupStatsDialogs_.size() < 8) startupStatsDialogs_.push_back(event);
     if (captureSpeedDialogs_.load(std::memory_order_acquire) && speedTicketDialogs_.size() < 8) speedTicketDialogs_.push_back(event);
-    if (captureVoiceDispatchDialogs_.load(std::memory_order_acquire) && voiceDispatchDialogs_.size() < 8) voiceDispatchDialogs_.push_back(event);
-    if (jobSkillsDialogs_.size() < 8) jobSkillsDialogs_.push_back(event);
 }
 
 #ifdef KEYBINDER_TESTING
@@ -313,6 +309,11 @@ void SAMPBridge::CompleteStartupStats(unsigned long now) {
     if (firstCompletion) {
         if (manualStateSyncPending_) {
             if (!saved) FailManualStateSynchronization("Die Statistikwerte konnten nicht gespeichert werden.");
+            else {
+                QueueLocalMessage("{33CCFF}[NL-BINDER]{FFFFFF} Deine Statistik wurde manuell synchronisiert. Jobskills aktualisieren sich bei Job-Skill-Meldungen.");
+                startupSyncNotified_ = true;
+                manualStateSyncPending_ = false;
+            }
         } else if (!manualStateSyncCycle_ && !quietDeathStatsRefresh_) {
             QueueLocalMessage(saved
                 ? "{33CCFF}[NL-BINDER]{FFFFFF} Statistik übernommen."
@@ -343,7 +344,7 @@ void SAMPBridge::UpdateProtectedDeathVerification(unsigned long now) {
         return;
     }
     if (!startupStatsComplete_ || manualStateSyncPending_ || IsChatOpen() || IsDialogOpen()
-        || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) return;
+        || IsCursorActive() || speedTicketFlow_.IsActive()) return;
     // One immediate check, and at most one further check after the observed
     // three-second server death transition. No polling loop or jobskills query.
     if (protectedDeathStatsAttempts_ >= 2
@@ -383,7 +384,7 @@ void SAMPBridge::UpdateStartupStats(unsigned long now) {
 #else
         const bool ready = IsLocalCombatActive();
 #endif
-        if (!ready || name.empty() || IsChatOpen() || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive()) return;
+        if (!ready || name.empty() || IsChatOpen() || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive()) return;
         startupStatsRequested_ = true;
         startupStatsRequestedAt_ = now;
         startupStatsCollector_.Reset();

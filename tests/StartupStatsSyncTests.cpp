@@ -517,95 +517,6 @@ void TestSpeedRequiresPoliceBeforeCommandsAndRevokesQueuedDialogReplies() {
     SAMPBridge::ResetTestingHooks();
 }
 
-void TestVoiceDispatchNeedsConfirmationAndValidatedServerDialogs() {
-    Context context;
-    auto hooks = context.Hooks();
-    hooks.getPlayerName = [](int id) { return id == 57 ? std::string("KOBiRO") : std::string(); };
-    SAMPBridge::SetTestingHooks(hooks);
-    SAMPBridge bridge;
-    std::string faction = "SAPD", error;
-    bridge.SetLocalFactionProvider([&]() { return faction; });
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
-    bridge.SetVoiceDispatchAccessProvider([]() -> bool { throw 1; });
-    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
-    bridge.SetVoiceDispatchAccessProvider([] { return true; });
-    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", false, 10000, error));
-    CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "KOBiRO", "Raub", true, 10000, error));
-    CHECK(context.commands.empty() && context.replies.empty());
-    CHECK(!bridge.RequestSpeedTicket("57", error)); // No competing /su while awaiting confirmation.
-    CHECK(context.commands.empty());
-    context.input.get()->m_bEnabled = TRUE;
-    CHECK(!bridge.ConfirmVoiceDispatch() && context.commands.empty());
-    context.input.get()->m_bEnabled = FALSE;
-    CHECK(bridge.ConfirmVoiceDispatch() && context.commands == std::vector<std::string>{"/su"});
-    std::string catalogue = "Tatbestand\tWantedpunkte\nDiebstahl\t15\nRaub\t40";
-    CHECK(DeliverDialog(bridge, context, 501, 5, "Staat \xBB Wantedkatalog", catalogue));
-    context.dialog.get()->m_szText = catalogue.data();
-    bridge.Update();
-    CHECK(context.replies.size() == 1 && context.replies[0] == std::make_tuple(501, 1, 1, std::string("Raub")));
-    std::string input = "Grund: Raub\nWantedpunkte: 40\n\nBitte Spieler-ID oder Name eingeben:";
-    CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", input));
-    context.dialog.get()->m_szText = input.data();
-    bridge.Update();
-    CHECK(context.replies.size() == 2 && context.replies[1] == std::make_tuple(502, 1, -1, std::string("57")));
-    bridge.Update();
-    CHECK(context.replies.size() == 2);
-    context.dialog.get()->m_bIsActive = FALSE;
-    CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
-    faction = "Zivilist";
-    CHECK(!bridge.ConfirmVoiceDispatch());
-    CHECK(context.commands.size() == 1 && context.replies.size() == 2);
-    faction = "SAPD";
-    CHECK(bridge.RequestSpeedTicket("57", error));
-    CHECK(!bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
-    CHECK(context.commands.size() == 2 && context.replies.size() == 2);
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestVoiceDispatchAccessIsRecheckedBeforeEveryServerAction() {
-    for (int revokeStage = 0; revokeStage < 3; ++revokeStage) {
-        Context context;
-        auto hooks = context.Hooks();
-        hooks.getPlayerName = [](int id) { return id == 57 ? std::string("KOBiRO") : std::string(); };
-        SAMPBridge::SetTestingHooks(hooks);
-        SAMPBridge bridge;
-        bool allowed = true;
-        std::string error;
-        bridge.SetLocalFactionProvider([] { return std::string("SAPD"); });
-        bridge.SetVoiceDispatchAccessProvider([&] { return allowed; });
-        CHECK(bridge.Initialize());
-        bridge.Update();
-        CHECK(bridge.RequestVoiceDispatch("Wanted KOBiRO Raub", "57", "Raub", true, 10000, error));
-        if (revokeStage == 0) {
-            allowed = false;
-            CHECK(!bridge.ConfirmVoiceDispatch());
-            CHECK(context.commands.empty() && context.replies.empty());
-        } else {
-            CHECK(bridge.ConfirmVoiceDispatch());
-            std::string catalogue = "Tatbestand\tWantedpunkte\nRaub\t40";
-            CHECK(DeliverDialog(bridge, context, 501, 5, "Staat \xBB Wantedkatalog", catalogue));
-            context.dialog.get()->m_szText = catalogue.data();
-            if (revokeStage == 1) allowed = false;
-            bridge.Update();
-            CHECK(context.replies.size() == static_cast<std::size_t>(revokeStage == 1 ? 0 : 1));
-            if (revokeStage == 2) {
-                std::string input = "Grund: Raub\nWantedpunkte: 40\n\nBitte Spieler-ID oder Name eingeben:";
-                CHECK(DeliverDialog(bridge, context, 502, 1, "Wanteds vergeben", input));
-                context.dialog.get()->m_szText = input.data();
-                allowed = false;
-                bridge.Update();
-                CHECK(context.replies.size() == 1); // No player-ID submission after revocation.
-            }
-        }
-        CHECK(!bridge.GetVoiceDispatchFlow().IsActive());
-        bridge.Shutdown();
-        SAMPBridge::ResetTestingHooks();
-    }
-}
-
 void TestSynchronizedFactionIsBoundToOwnNameServerAndCurrentConnection() {
     Context context;
     context.ready = true;
@@ -653,367 +564,83 @@ void TestSynchronizedFactionIsBoundToOwnNameServerAndCurrentConnection() {
     SAMPBridge::ResetTestingHooks();
 }
 
-void TestStartupSynchronizesStatsThenJobSkillsAndKeepsExistingEarnings() {
+void TestStatsSyncDoesNotRequestJobSkillsAndPreservesSavedLevels() {
     Context context;
     context.ready = context.jobSkillsReady = true;
     SAMPBridge::SetTestingHooks(context.Hooks());
     SAMPBridge bridge;
     CHECK(bridge.Initialize());
+    auto* jobs = bridge.GetJobTracker();
+    CHECK(jobs && jobs->ImportSynchronizedSkills({{"landwirt", 42}}));
     bridge.Update();
     CHECK(context.commands == std::vector<std::string>{"/stats"});
     CHECK(DeliverDialog(bridge, context, 700, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 73\nTode: 219"));
     bridge.Update();
-    CHECK(bridge.AreStatsSynchronized() && !bridge.AreJobSkillsSynchronized());
-    CHECK(context.commands == (std::vector<std::string>{"/stats", "/jobskills"}));
-    auto* tracker = bridge.GetJobTracker();
-    CHECK(tracker && tracker->HasRegistryData());
-    std::string table = "T\xC3\xA4tigkeit\tStufe\n";
-    std::map<jobs::JobId, int> expected;
-    std::map<jobs::JobId, int> earnings;
-    int index = 0;
-    for (const auto& job : tracker->GetJobs()) {
-        const int points = index++ * 100;
-        expected[job.id] = points;
-        earnings[job.id] = tracker->GetAggregates(job.id).lifetime;
-        table += job.name + "\t" + std::to_string(points) + "\n";
-    }
-    table += "Security Guard\t0\nTrucker\t0\n";
-    CHECK(DeliverDialog(bridge, context, 701, 5, "Jobs \xBB Skill\xFC" "bersicht", TestGameEncoding(table)));
-    bridge.Update();
-    CHECK(bridge.AreJobSkillsSynchronized() && context.closed == 2);
-    CHECK(expected.count("hafenarbeiter") == 1);
-    CHECK(tracker->GetAdjustedHighestSkill("hafenarbeiter") == expected.at("hafenarbeiter"));
-    int notices = 0;
-    for (const auto& message : context.localMessages) if (message.find("Synchronisation abgeschlossen.") != std::string::npos) ++notices;
-    CHECK(notices == 1);
-    for (const auto& point : expected) {
-        CHECK(tracker->GetAdjustedHighestSkill(point.first) == point.second);
-        CHECK(tracker->GetAggregates(point.first).lifetime == earnings[point.first]);
-        const auto feed = tracker->GetEventsForJob(point.first);
-        CHECK(!feed.empty());
-    }
-    const auto eventCount = tracker->GetEvents().size();
-    bridge.ObserveStatsCommand("/jobskills");
-    CHECK(DeliverDialog(bridge, context, 701, 5, "Jobs \xBB Skill\xFC" "bersicht", TestGameEncoding(table)));
-    bridge.Update();
-    CHECK(tracker->GetEvents().size() == eventCount);
-    CHECK(context.dialog.get()->m_bIsActive && context.closed == 2); // later manual view stays open
-    CHECK(context.commands == (std::vector<std::string>{"/stats", "/jobskills"}));
+    CHECK(bridge.AreStatsSynchronized());
+    CHECK(!bridge.AreJobSkillsSynchronized());
+    CHECK(context.commands == std::vector<std::string>{"/stats"});
+    CHECK(jobs->GetAdjustedHighestSkill("landwirt") == 42);
+    CHECK(bridge.ProcessIncomingChatLineForTesting("Landwirt", "Du hast deinen Job-Skill auf 123 verbessert."));
+    CHECK(jobs->GetAdjustedHighestSkill("landwirt") == 123);
+    for (int i = 0; i < 10; ++i) { context.now += 1000; bridge.Update(); }
+    CHECK(context.commands == std::vector<std::string>{"/stats"});
     bridge.Shutdown();
     SAMPBridge::ResetTestingHooks();
 }
-std::string ManualSyncSkillsTable(SAMPBridge& bridge, int firstPoints) {
-    std::string table = "T\xC3\xA4tigkeit\tStufe\n";
-    int index = 0;
-    for (const auto& job : bridge.GetJobTracker()->GetJobs())
-        table += job.name + "\t" + std::to_string(firstPoints + index++) + "\n";
-    return table + "Security Guard\t0\nTrucker\t0\n";
-}
-
-bool CompleteFreshSyncDialogs(SAMPBridge& bridge, Context& context, int kills, int deaths, int skillPoints) {
-    const std::string stats = "Name: " + context.name + "\nKills: " + std::to_string(kills)
-        + "\nTode: " + std::to_string(deaths) + "\nBargeld: 2.000$\nKontostand: 8.000$\nGold: 8";
-    if (!DeliverDialog(bridge, context, 800, 0, "Statistiken \xBB " + context.name, stats)) return false;
-    bridge.Update();
-    if (!bridge.AreStatsSynchronized() || context.commands.back() != "/jobskills") return false;
-    if (!DeliverDialog(bridge, context, 801, 5, "Jobs \xBB Skill\xFC" "bersicht",
-            TestGameEncoding(ManualSyncSkillsTable(bridge, skillPoints)))) return false;
-    bridge.Update();
-    return bridge.AreStatsSynchronized() && bridge.AreJobSkillsSynchronized();
-}
-
-int ManualSyncSuccessNotices(const Context& context) {
-    int notices = 0;
-    for (const auto& message : context.localMessages)
-        if (message.find("Du hast deinen Spielestand manuell synchronisiert. Deine Werte sind jetzt im aktuellsten Stand.")
-            != std::string::npos) ++notices;
-    return notices;
-}
-
-void TestManualFullSyncReusesPipelineAndImportsFreshValuesWithoutNewKills() {
+void TestManualStatsSyncCompletesWithoutFetchingOrReplacingSkills() {
     Context context;
     context.ready = context.jobSkillsReady = true;
     SAMPBridge::SetTestingHooks(context.Hooks());
-    keybinder::SettingsManager settings;
     SAMPBridge bridge;
-    bridge.SetSettingsManager(&settings);
-    bridge.SetKillTrackerEnabled(true);
-    bridge.SetKillTrackerServerKillMessageEnabled(false);
-    int saves = 0;
-    bridge.SetStatsSynchronizedCallback([&](const auto& value) {
-        settings.GetMutable().synchronized_player_stats = value;
-        ++saves;
-        return true;
-    });
     CHECK(bridge.Initialize());
+    auto* jobs = bridge.GetJobTracker();
+    CHECK(jobs && jobs->ImportSynchronizedSkills({{"landwirt", 99}}));
     bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 100, 40, 10));
-    CHECK(saves == 1 && ManualSyncSuccessNotices(context) == 0);
-    bridge.ProcessDeathMessageForTesting({5, 9, 31, std::time(nullptr), true});
-    CHECK(bridge.GetTotalKills() == 101 && bridge.GetKillTracker()->GetSessionKills() == 1);
-    auto* jobTracker = bridge.GetJobTracker();
-    CHECK(!jobTracker->GetJobs().empty());
-    const auto job = jobTracker->GetJobs().front().id;
-    const auto income = jobTracker->GetAggregates(job).lifetime;
-    const auto commandsBefore = context.commands.size();
+    CHECK(DeliverDialog(bridge, context, 700, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 10\nTode: 3"));
+    bridge.Update();
     std::string error;
     CHECK(bridge.RequestManualStateSynchronization(error));
-    CHECK(error.empty() && bridge.IsManualStateSynchronizationPending());
-    CHECK(!bridge.RequestManualStateSynchronization(error) && !error.empty());
-    CHECK(context.commands.size() == commandsBefore); // Request is deferred until UI closes.
-    CHECK(bridge.GetTotalKills() == 101 && jobTracker->GetAdjustedHighestSkill(job) == 10);
-
-    // A queued stale response from before the new /stats must not win.
-    bridge.ProcessStatsDialogForTesting({899, 0, "Statistiken", "Name: SyncPlayer\nKills: 999\nTode: 999"});
-    context.game.get()->m_nCursorMode = 2; // Binder menu remains open for this frame.
-    bridge.Update();
-    CHECK(context.commands.size() == commandsBefore && bridge.GetTotalKills() == 101);
-    context.game.get()->m_nCursorMode = 0;
-    bridge.Update();
-    CHECK(context.commands.size() == commandsBefore + 1 && context.commands.back() == "/stats");
-    CHECK(!bridge.AreStatsSynchronized() && bridge.GetTotalKills() == 101);
-    CHECK(ManualSyncSuccessNotices(context) == 0);
-    CHECK(DeliverDialog(bridge, context, 800, 0, "Statistiken \xBB SyncPlayer",
-        "Name: SyncPlayer\nKills: 25\nTode: 8\nBargeld: 4.000$\nKontostand: 9.000$\nGold: 6"));
-    // A previous jobskills response must likewise be discarded before phase two.
-    bridge.ProcessStatsDialogForTesting({899, 5, "Jobs \xBB Skill\xFC" "bersicht",
-        TestGameEncoding(ManualSyncSkillsTable(bridge, 999))});
-    bridge.Update();
-    CHECK(bridge.GetTotalKills() == 25 && bridge.GetTotalDeaths() == 8);
-    CHECK(saves == 2 && settings.Get().synchronized_player_stats.kills == 25);
-    CHECK(bridge.GetSynchronizedStats().GetAvailableWealth() == 13000);
-    CHECK(context.commands.back() == "/jobskills" && !bridge.AreJobSkillsSynchronized());
-    CHECK(jobTracker->GetAdjustedHighestSkill(job) == 10 && ManualSyncSuccessNotices(context) == 0);
     CHECK(bridge.IsManualStateSynchronizationPending());
-    CHECK(DeliverDialog(bridge, context, 801, 5, "Jobs \xBB Skill\xFC" "bersicht",
-        TestGameEncoding(ManualSyncSkillsTable(bridge, 222))));
     bridge.Update();
-    CHECK(bridge.AreStatsSynchronized() && bridge.AreJobSkillsSynchronized());
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 1);
-    CHECK(jobTracker->GetAdjustedHighestSkill(job) == 222 && jobTracker->GetAggregates(job).lifetime == income);
-    CHECK(bridge.GetKillTracker()->GetSessionKills() == 1 && bridge.GetKillTracker()->GetSessionDeaths() == 0);
-    CHECK(context.closed == 4 && context.messages.empty());
-    for (int i = 0; i < 4; ++i) bridge.Update();
-    CHECK(ManualSyncSuccessNotices(context) == 1);
-
-    CHECK(bridge.RequestManualStateSynchronization(error));
+    CHECK(context.commands == (std::vector<std::string>{"/stats", "/stats"}));
+    CHECK(DeliverDialog(bridge, context, 701, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 12\nTode: 5"));
     bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 26, 9, 223));
-    CHECK(saves == 3 && ManualSyncSuccessNotices(context) == 2);
-    CHECK(bridge.GetTotalKills() == 26 && bridge.GetTotalDeaths() == 9);
-    CHECK(jobTracker->GetAdjustedHighestSkill(job) == 223 && bridge.GetKillTracker()->GetSessionKills() == 1);
+    CHECK(!bridge.IsManualStateSynchronizationPending());
+    CHECK(bridge.GetTotalKills() == 12 && bridge.GetTotalDeaths() == 5);
+    CHECK(jobs->GetAdjustedHighestSkill("landwirt") == 99);
+    int notices = 0;
+    for (const auto& msg : context.localMessages)
+        if (msg.find("Deine Statistik wurde manuell synchronisiert.") != std::string::npos) ++notices;
+    CHECK(notices == 1);
+    for (int i = 0; i < 10; ++i) { context.now += 1000; bridge.Update(); }
+    CHECK(context.commands == (std::vector<std::string>{"/stats", "/stats"}));
     bridge.Shutdown();
     SAMPBridge::ResetTestingHooks();
 }
-
-void TestManualSyncTimeoutPreservesValuesAndCanBeRetried() {
+void TestManualStatsSyncFailureAndIdentityChange() {
     Context context;
-    context.ready = context.jobSkillsReady = true;
+    context.ready = true;
     SAMPBridge::SetTestingHooks(context.Hooks());
     SAMPBridge bridge;
     CHECK(bridge.Initialize());
     bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    const auto job = bridge.GetJobTracker()->GetJobs().front().id;
+    CHECK(DeliverDialog(bridge, context, 700, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 10\nTode: 3"));
+    bridge.Update();
     std::string error;
     CHECK(bridge.RequestManualStateSynchronization(error));
     bridge.Update();
     context.now += 8000;
     bridge.Update();
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
+    CHECK(!bridge.IsManualStateSynchronizationPending());
     CHECK(bridge.GetTotalKills() == 10 && bridge.GetTotalDeaths() == 3);
-    CHECK(bridge.GetJobTracker()->GetAdjustedHighestSkill(job) == 20);
-    const auto stoppedCommands = context.commands.size();
-    for (int i = 0; i < 3; ++i) bridge.Update();
-    CHECK(context.commands.size() == stoppedCommands);
-    CHECK(DeliverDialog(bridge, context, 802, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 999\nTode: 999"));
-    bridge.Update();
-    CHECK(bridge.GetTotalKills() == 10 && ManualSyncSuccessNotices(context) == 0);
-    context.dialog.get()->m_bIsActive = FALSE;
     CHECK(bridge.RequestManualStateSynchronization(error));
     bridge.Update();
-    CHECK(DeliverDialog(bridge, context, 800, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 12\nTode: 5"));
-    bridge.Update();
-    CHECK(bridge.GetTotalKills() == 12 && bridge.IsManualStateSynchronizationPending());
-    context.now += 8000;
-    bridge.Update();
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
-    CHECK(bridge.GetJobTracker()->GetAdjustedHighestSkill(job) == 20);
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 13, 6, 40));
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 1);
-    CHECK(bridge.GetTotalKills() == 13 && bridge.GetJobTracker()->GetAdjustedHighestSkill(job) == 40);
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestManualSyncSaveFailureDoesNotClaimSuccessOrFetchJobSkills() {
-    Context context;
-    context.ready = context.jobSkillsReady = true;
-    SAMPBridge::SetTestingHooks(context.Hooks());
-    SAMPBridge bridge;
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    const auto job = bridge.GetJobTracker()->GetJobs().front().id;
-    bridge.SetStatsSynchronizedCallback([](const auto&) { return false; });
-    const auto commandsBefore = context.commands.size();
-    std::string error;
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    CHECK(DeliverDialog(bridge, context, 800, 0, "Statistiken \xBB SyncPlayer", "Name: SyncPlayer\nKills: 14\nTode: 7"));
-    bridge.Update();
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
-    CHECK(context.commands.size() == commandsBefore + 1 && context.commands.back() == "/stats");
-    CHECK(bridge.GetJobTracker()->GetAdjustedHighestSkill(job) == 20);
-    CHECK(bridge.GetTotalKills() == 14); // Valid read stays available despite persistence failure.
-    bridge.SetStatsSynchronizedCallback([](const auto&) { return true; });
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 15, 8, 41));
-    CHECK(ManualSyncSuccessNotices(context) == 1);
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestManualSyncRequestRejectsBusyOrOfflineAndUiClosesOnlyWhenAccepted() {
-    Context context;
-    context.ready = context.jobSkillsReady = true;
-    SAMPBridge::SetTestingHooks(context.Hooks());
-    SAMPBridge bridge;
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    std::string error;
-    CHECK(!bridge.RequestManualStateSynchronization(error) && !error.empty()); // Active login sync.
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    const auto commandsBefore = context.commands.size();
-    keybinder::MainWindowUI ui;
-    ui.SetSAMPBridge(&bridge);
-    context.dialog.get()->m_bIsActive = TRUE;
-    CHECK(!ui.RequestManualStateSynchronization() && !ui.WasCloseRequested());
-    context.dialog.get()->m_bIsActive = FALSE;
-    context.input.get()->m_bEnabled = TRUE;
-    CHECK(!ui.RequestManualStateSynchronization() && !ui.WasCloseRequested());
-    context.input.get()->m_bEnabled = FALSE;
-    CHECK(bridge.BeginManualTextInput());
-    CHECK(!bridge.RequestManualStateSynchronization(error));
-    bridge.CancelManualTextInput();
-    context.local.get()->m_bIsWasted = TRUE;
-    CHECK(!ui.RequestManualStateSynchronization() && !ui.WasCloseRequested());
-    context.local.get()->m_bIsWasted = FALSE;
-    context.network.get()->m_nGameState = sampapi::v03dl::CNetGame::GAME_MODE_RESTARTING;
-    CHECK(!ui.RequestManualStateSynchronization() && !ui.WasCloseRequested());
-    context.network.get()->m_nGameState = sampapi::v03dl::CNetGame::GAME_MODE_CONNECTED;
-    CHECK(context.commands.size() == commandsBefore && !bridge.IsManualStateSynchronizationPending());
-    context.game.get()->m_nCursorMode = 2;
-    CHECK(ui.RequestManualStateSynchronization() && ui.WasCloseRequested());
-    ui.ResetCloseRequest();
-    CHECK(!ui.RequestManualStateSynchronization() && !ui.WasCloseRequested());
-    CHECK(context.commands.size() == commandsBefore);
-    context.game.get()->m_nCursorMode = 0;
-    bridge.Update();
-    CHECK(context.commands.size() == commandsBefore + 1);
-    context.network.get()->m_nGameState = sampapi::v03dl::CNetGame::GAME_MODE_RESTARTING;
-    bridge.Update();
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
-    CHECK(bridge.GetTotalKills() == 10);
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestManualSyncChatCountersAreImportedWithoutArtificialSessionEvents() {
-    Context context;
-    context.ready = context.jobSkillsReady = true;
-    SAMPBridge::SetTestingHooks(context.Hooks());
-    SAMPBridge bridge;
-    bridge.SetKillTrackerEnabled(true);
-    bridge.SetKillTrackerServerKillMessageEnabled(true);
-    bridge.SetKillTrackerServerKillMessageTemplate("/f must-not-send-for-import");
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    std::string error;
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    CHECK(!bridge.ProcessIncomingChatLineForTesting(nullptr, "*** SyncPlayer ***"));
-    CHECK(!bridge.ProcessIncomingChatLineForTesting(nullptr,
-        "Kills: [11] Tode: [4] Fraktion: [Zivilist] Gang: [-]"));
-    bridge.Update();
-    CHECK(bridge.GetTotalKills() == 11 && bridge.GetTotalDeaths() == 4);
-    CHECK(bridge.GetKillTracker()->GetSessionKills() == 0 && bridge.GetKillTracker()->GetSessionDeaths() == 0);
-    CHECK(context.commands == (std::vector<std::string>{"/stats", "/jobskills", "/stats", "/jobskills"}));
-    CHECK(bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
-    CHECK(DeliverDialog(bridge, context, 801, 5, "Jobs \xBB Skill\xFC" "bersicht",
-        TestGameEncoding(ManualSyncSkillsTable(bridge, 21))));
-    bridge.Update();
-    CHECK(ManualSyncSuccessNotices(context) == 1 && !bridge.IsManualStateSynchronizationPending());
-    CHECK(context.messages.empty());
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestManualSyncCannotCompleteAcrossPlayerIdentityChange() {
-    Context context;
-    context.ready = context.jobSkillsReady = true;
-    SAMPBridge::SetTestingHooks(context.Hooks());
-    SAMPBridge bridge;
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    std::string error;
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    context.name = "NextPlayer";
+    context.name = "OtherPlayer";
     bridge.ProcessStatsDialogForTesting({899, 0, "Statistiken", "Name: SyncPlayer\nKills: 999\nTode: 999"});
     bridge.Update();
-    CHECK(!bridge.IsManualStateSynchronizationPending() && ManualSyncSuccessNotices(context) == 0);
-    CHECK(!bridge.AreStatsSynchronized() && bridge.GetTotalKills() == 10);
-    CHECK(context.commands == (std::vector<std::string>{"/stats", "/jobskills", "/stats", "/stats"}));
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 15, 8, 30));
-    CHECK(bridge.GetSynchronizedStats().playerName == "NextPlayer");
-    CHECK(bridge.GetTotalKills() == 15 && ManualSyncSuccessNotices(context) == 0);
-    bridge.Shutdown();
-    SAMPBridge::ResetTestingHooks();
-}
-
-void TestManualSyncPreservesRealEventsConfirmedAfterTheRequest() {
-    Context context;
-    context.ready = context.jobSkillsReady = true;
-    SAMPBridge::SetTestingHooks(context.Hooks());
-    SAMPBridge bridge;
-    bridge.SetKillTrackerEnabled(true);
-    bridge.SetKillTrackerServerKillMessageEnabled(false);
-    CHECK(bridge.Initialize());
-    bridge.Update();
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 20));
-    for (int i = 0; i < 3; ++i) { context.now += 400; bridge.Update(); }
-    std::string error;
-    CHECK(bridge.RequestManualStateSynchronization(error));
-    bridge.Update();
-    bridge.ProcessDeathMessageForTesting({5, 9, 31, std::time(nullptr), true});
-    bridge.ProcessDeathMessageForTesting({8, 5, 31, std::time(nullptr), true});
-    CHECK(bridge.GetTotalKills() == 11 && bridge.GetTotalDeaths() == 3);
-    CHECK(bridge.GetKillTracker()->GetSessionDeaths() == 0); // Native victim RPCs do not count.
-    bridge.ProcessIncomingChatLineForTesting(nullptr,
-        "Willkommen auf dem Friedhof. Hier verweilst du, bis du entweder reanimiert wirst oder deine Zeit abl\xC3\xA4uft.");
-    bridge.Update();
-    CHECK(bridge.GetTotalDeaths() == 3); // Cemetery chat is never a live event.
-    context.deathHealth = 0.0f;
-    bridge.Update(); // The actual native death is confirmed after the sync request.
-    CHECK(bridge.GetTotalKills() == 11 && bridge.GetTotalDeaths() == 4);
-    CHECK(bridge.GetKillTracker()->GetSessionKills() == 1 && bridge.GetKillTracker()->GetSessionDeaths() == 1);
-    CHECK(CompleteFreshSyncDialogs(bridge, context, 10, 3, 21)); // Reply created before the real events.
-    CHECK(bridge.GetTotalKills() == 11 && bridge.GetTotalDeaths() == 4);
-    CHECK(context.commands == (std::vector<std::string>{"/stats", "/jobskills", "/stats", "/jobskills"}));
-    CHECK(ManualSyncSuccessNotices(context) == 1 && !bridge.IsManualStateSynchronizationPending());
-    bridge.ProcessDeathMessageForTesting({5, 11, 31, std::time(nullptr), true});
-    CHECK(bridge.GetTotalKills() == 12 && bridge.GetKillTracker()->GetSessionKills() == 2);
-    context.now += 9000;
-    for (int i = 0; i < 4; ++i) bridge.Update(); // Unchanged collector is never reimported later.
-    CHECK(bridge.GetTotalKills() == 12 && bridge.GetTotalDeaths() == 4);
-    CHECK(bridge.GetKillTracker()->GetSessionKills() == 2 && bridge.GetKillTracker()->GetSessionDeaths() == 1);
-    CHECK(ManualSyncSuccessNotices(context) == 1);
+    CHECK(!bridge.IsManualStateSynchronizationPending());
+    CHECK(bridge.GetTotalKills() == 10);
+    for (const auto& command : context.commands) CHECK(command != "/jobskills");
     bridge.Shutdown();
     SAMPBridge::ResetTestingHooks();
 }
@@ -1031,17 +658,11 @@ int RunStartupStatsSyncTests() {
     TestObservedNovaScreenshotLayoutThroughCompressedRpcWithDynamicPlayerName();
     TestSpeedCommandUsesFlatCatalogueAndSubmitsOnlyOnce();
     TestSpeedRequiresPoliceBeforeCommandsAndRevokesQueuedDialogReplies();
-    TestVoiceDispatchNeedsConfirmationAndValidatedServerDialogs();
-    TestVoiceDispatchAccessIsRecheckedBeforeEveryServerAction();
+
     TestSynchronizedFactionIsBoundToOwnNameServerAndCurrentConnection();
-    TestStartupSynchronizesStatsThenJobSkillsAndKeepsExistingEarnings();
-    TestManualFullSyncReusesPipelineAndImportsFreshValuesWithoutNewKills();
-    TestManualSyncTimeoutPreservesValuesAndCanBeRetried();
-    TestManualSyncSaveFailureDoesNotClaimSuccessOrFetchJobSkills();
-    TestManualSyncRequestRejectsBusyOrOfflineAndUiClosesOnlyWhenAccepted();
-    TestManualSyncChatCountersAreImportedWithoutArtificialSessionEvents();
-    TestManualSyncCannotCompleteAcrossPlayerIdentityChange();
-    TestManualSyncPreservesRealEventsConfirmedAfterTheRequest();
+    TestStatsSyncDoesNotRequestJobSkillsAndPreservesSavedLevels();
+    TestManualStatsSyncCompletesWithoutFetchingOrReplacingSkills();
+    TestManualStatsSyncFailureAndIdentityChange();
     std::printf("StartupStatsSyncTests: %d checks, %d failures\n", checks, failures);
     return failures;
 }

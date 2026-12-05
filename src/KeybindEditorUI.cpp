@@ -194,31 +194,6 @@ void KeybindEditorUI::RenderMainEditor() {
     UIComponents::InputText("Befehl##SlashCommand", &m_currentKeybind.slashCommand, "Z.B. heal");
     RenderMutedWrappedText("Du kannst einen Keybind entweder mit einem Hotkey und/oder einem Befehl auslösen.");
 
-    UIComponents::Toggle("Für Sprachsteuerung freigeben", &m_currentKeybind.voiceEnabled);
-    if (m_currentKeybind.voiceEnabled) {
-        RenderMutedWrappedText("Der Name ist ein Sprachbefehl. Weitere eindeutige Begriffe kannst du hier hinzufügen.");
-        RenderMutedWrappedText("Sprache unterstützt statischen Chat, Verzögerungen und ausgewählte Standardbefehle. Tastensimulation, Platzhalter und andere Befehle bleiben manuell nutzbar.");
-        for (std::size_t i = 0; i < m_currentKeybind.voiceAliases.size();) {
-            ImGui::PushID(static_cast<int>(i));
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float availableWidth = ImGui::GetContentRegionAvail().x;
-            const float buttonWidth = ImGui::CalcTextSize("Entfernen").x + style.FramePadding.x * 2.0f;
-            const float edgeInset = (std::max)(2.0f * GetLayoutScale(), 2.0f);
-            const bool fitsOnOneLine = availableWidth >= buttonWidth + style.ItemSpacing.x + edgeInset + Scale(100.0f);
-            const float inputWidth = fitsOnOneLine
-                ? availableWidth - buttonWidth - style.ItemSpacing.x - edgeInset
-                : (std::max)(availableWidth - edgeInset, 1.0f);
-            UIComponents::InputText("Sprach-Alias", &m_currentKeybind.voiceAliases[i], "Z.B. Zeige Statistik", inputWidth);
-            if (fitsOnOneLine) ImGui::SameLine();
-            const bool remove = UIComponents::GhostButton("Entfernen");
-            ImGui::PopID();
-            if (remove) m_currentKeybind.voiceAliases.erase(m_currentKeybind.voiceAliases.begin() + i);
-            else ++i;
-        }
-        if (m_currentKeybind.voiceAliases.size() < 32 && UIComponents::SecondaryButton("+ Sprach-Alias"))
-            m_currentKeybind.voiceAliases.emplace_back();
-    }
-
     UIComponents::SectionHeader("Aktionen");
     RenderMutedWrappedText("Füge hier Aktionen wie Befehle, Texte oder Verzögerungen hinzu. z.B kannst du hier /car lock als Befehl hinzufügen");
     if (UIComponents::SecondaryButton("+ Hinzufügen##AddAction")) {
@@ -265,8 +240,8 @@ void KeybindEditorUI::RenderMainEditor() {
 
         if (m_currentKeybind.name.empty()) {
             m_errorMessage = "Name darf nicht leer sein.";
-        } else if (m_currentKeybind.enabled && m_currentKeybind.GetAllKeys().empty() && m_currentKeybind.slashCommand.empty() && !m_currentKeybind.voiceEnabled) {
-            m_errorMessage = "Bitte eine Taste, einen Slash-Befehl oder die Sprachsteuerung auswählen.";
+        } else if (m_currentKeybind.enabled && m_currentKeybind.GetAllKeys().empty() && m_currentKeybind.slashCommand.empty()) {
+            m_errorMessage = "Mindestens eine Taste oder ein Slash-Befehl muss gesetzt sein, wenn die Belegung aktiviert ist.";
         } else if (!m_currentKeybind.slashCommand.empty()) {
             if (m_currentKeybind.slashCommand.find(' ') != std::string::npos) {
                 m_errorMessage = "Slash-Befehl darf keine Leerzeichen enthalten (nur der Befehlsname, ohne Argumente).";

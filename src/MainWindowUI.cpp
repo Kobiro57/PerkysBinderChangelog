@@ -24,7 +24,6 @@
 #include "../include/JobsUI.h"
 #include "../include/OnlineDataManager.h"
 #include "../include/SpeedometerManager.h"
-#include "../include/FactionAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -255,20 +254,18 @@ struct SidebarNavItem {
     const char* icon;
 };
 
-constexpr std::array<SidebarNavItem, 8> kSidebarNavItems = {{
+constexpr std::array<SidebarNavItem, 6> kSidebarNavItems = {{
     { NavCategory::Keybinds, "Tastenbelegung", kIconKeyboard },
     { NavCategory::Jobs, "Jobs", kIconJobs },
     { NavCategory::Mods, "Mods", kIconAppearance },
     { NavCategory::Online, "Online", kIconOnline },
-    { NavCategory::Voice, "Sprachsteuerung", kIconKeyboard },
-    { NavCategory::VoiceDispatch, "SAPD-Funk", kIconOnline },
     { NavCategory::Settings, "Einstellungen", kIconSettings },
     { NavCategory::Help, "Hilfe", kIconHelp },
 }};
 
 constexpr const char* kIconUnselected = "\xEE\xBD\x8A";
 
-constexpr const char* kThemeNames[] = {"Dark", "Nova", "Ember", "Ocean", "Forest"};
+constexpr const char* kThemeNames[] = {"Standard", "Weihnachten", "Nova", "Ember", "Ocean", "Forest"};
 constexpr int kThemeNameCount = static_cast<int>(sizeof(kThemeNames) / sizeof(kThemeNames[0]));
 
 int FindThemeNameIndex(std::string themeName) {
@@ -276,9 +273,10 @@ int FindThemeNameIndex(std::string themeName) {
         return static_cast<char>(std::tolower(ch));
     });
 
-    if (themeName == "classic") {
+    if (themeName == "classic" || themeName == "dark") {
         return 0;
     }
+    if (themeName == "christmas") themeName = "weihnachten";
 
     for (int index = 0; index < kThemeNameCount; ++index) {
         std::string candidate = kThemeNames[index];
@@ -600,6 +598,8 @@ void MainWindowUI::SetKeybindManager(KeybindManager* manager) {
 
 void MainWindowUI::SetSettingsManager(SettingsManager* manager) {
     settingsManager_ = manager;
+    // Apply the holiday default once on upgrade; later user choices persist.
+    if (settingsManager_ != nullptr) settingsManager_->InitializeHolidayThemeIfNeeded();
     onlineUI_.SetSettingsManager(manager);
     SyncUiOpenSettingsBuffers();
     interfaceEditorUI_.SetSettingsManager(manager);
@@ -821,34 +821,7 @@ void MainWindowUI::OnKeybindsChanged(std::function<void()> callback) {
 }
 
 void MainWindowUI::SetCategory(NavCategory category) {
-    if (category != NavCategory::Voice) StopVoiceMicTest();
     currentCategory_ = category == NavCategory::KillTracker ? NavCategory::Keybinds : category;
-}
-
-void MainWindowUI::StopVoiceMicTest() {
-    if (!voiceMicTestActive_) return;
-    voiceMicTestActive_ = false;
-    if (voiceMicTestCallback_) voiceMicTestCallback_(false);
-}
-
-void MainWindowUI::SetVoiceStatus(const std::string& status, const std::string& recognized,
-                                  const std::string& bind, float level) {
-    voiceStatus_ = status;
-    voiceRecognized_ = recognized;
-    voiceBind_ = bind;
-    voiceLevel_ = std::isfinite(level) ? std::clamp(level, 0.0f, 1.0f) : 0.0f;
-}
-
-void MainWindowUI::AddVoiceHistory(const std::string& entry) {
-    if (!settingsManager_ || !settingsManager_->Get().voice_history_enabled || entry.empty()) return;
-    if (voiceHistory_.size() >= 100) voiceHistory_.erase(voiceHistory_.begin());
-    voiceHistory_.push_back(entry.substr(0, 512));
-}
-
-void MainWindowUI::SetVoiceDevices(const std::vector<std::pair<std::string, std::string>>& microphones,
-                                   const std::vector<std::pair<std::string, std::string>>& voices) {
-    voiceMicrophones_ = microphones;
-    voiceVoices_ = voices;
 }
 
 void MainWindowUI::PersistWindowState() {
@@ -928,12 +901,10 @@ void MainWindowUI::RenderSidebar() {
 
     for (int i = 0; i < static_cast<int>(kSidebarNavItems.size()); ++i) {
         const SidebarNavItem& item = kSidebarNavItems[static_cast<std::size_t>(i)];
-        if (item.category == NavCategory::VoiceDispatch && (!bridge_ || !IsPoliceMember(bridge_->GetLocalFaction()))) continue;
         bool isSelected = (currentCategory_ == item.category);
         std::string id = "nav_" + std::to_string(static_cast<int>(item.category));
 
         if (UIComponents::SelectableItem(id.c_str(), item.label, isSelected, item.icon)) {
-            if (item.category != NavCategory::Voice) StopVoiceMicTest();
             currentCategory_ = item.category;
         }
     }
@@ -1006,7 +977,26 @@ void MainWindowUI::RenderSidebarLogo() {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
     }
 
+    const ImVec2 logoPos = ImGui::GetCursorScreenPos();
     ImGui::Image(reinterpret_cast<ImTextureID>(logo->texture), ImVec2(drawWidth, drawHeight));
+    if (ThemeManager::Instance().GetActiveThemeId() == "christmas") {
+        // A small decorative cap overlays only the logo; the original image stays intact.
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float s = (std::min)(drawWidth * 0.19f, Scale(36.0f));
+        const float x = logoPos.x + drawWidth * 0.70f;
+        const float y = logoPos.y + drawHeight * 0.12f;
+        draw->AddTriangleFilled(ImVec2(x, y + s * 0.7f), ImVec2(x + s, y + s * 0.7f),
+            ImVec2(x + s * 0.70f, y), IM_COL32(202, 39, 50, 255));
+        draw->AddLine(ImVec2(x, y + s * 0.73f), ImVec2(x + s, y + s * 0.73f),
+            IM_COL32(250, 246, 239, 255), s * 0.20f);
+        draw->AddCircleFilled(ImVec2(x + s * 0.70f, y), s * 0.14f, IM_COL32(250, 246, 239, 255));
+        for (int i = 0; i < 9; ++i) {
+            const float dx = static_cast<float>((i * 43 + 11) % 97) / 100.0f;
+            const float dy = static_cast<float>((i * 31 + 7) % 83) / 100.0f;
+            draw->AddCircleFilled(ImVec2(logoPos.x + drawWidth * dx, logoPos.y + drawHeight * dy),
+                (std::max)(1.0f, Scale(1.3f)), IM_COL32(255, 255, 255, 170));
+        }
+    }
     ImGui::Dummy(ImVec2(0.0f, ThemeManager::Instance().GetSpacing(ThemeSpacingRole::InnerSpacingY) * 0.8f));
 }
 
@@ -1036,13 +1026,6 @@ void MainWindowUI::RenderContent() {
             break;
         case NavCategory::Online:
             RenderOnlineView();
-            break;
-        case NavCategory::Voice:
-            RenderVoiceView();
-            break;
-        case NavCategory::VoiceDispatch:
-            if (bridge_ && IsPoliceMember(bridge_->GetLocalFaction())) RenderVoiceDispatchView();
-            else { currentCategory_ = NavCategory::Voice; RenderVoiceView(); }
             break;
     }
 
@@ -1136,138 +1119,6 @@ void MainWindowUI::RenderSettingsView() {
     ImGui::PopStyleColor();
 }
 
-void MainWindowUI::RenderVoiceView() {
-    if (!settingsManager_) return;
-    auto& settings = settingsManager_->GetMutable();
-    const auto save = [this]() { if (keybindManager_) keybindManager_->Save(settingsManager_); };
-    UIComponents::BeginCard("VoiceGeneral", 0.0f, true);
-    UIComponents::CardHeader("Sprachsteuerung", "Offline-Sprachbefehle für freigegebene Binds");
-    if (UIComponents::Toggle("Sprachsteuerung aktivieren", &settings.voice_enabled)) save();
-    if (UIComponents::Toggle("Testmodus (keine Aktionen)", &settings.voice_test_mode)) save();
-    if (UIComponents::Toggle("Voice-Overlay anzeigen", &settings.voice_overlay_enabled)) save();
-    if (UIComponents::Toggle("Sprachausgabe aktivieren", &settings.voice_tts_enabled)) save();
-    if (UIComponents::Toggle("Bestätigungstöne aktivieren", &settings.voice_sounds_enabled)) save();
-    if (ImGui::SliderInt("Sprachausgabe-Lautstärke", &settings.voice_tts_volume, 0, 100, "%d%%")) save();
-    const char* confidence[] = {"Normal", "Hoch"};
-    if (UIComponents::Combo("Mindest-Erkennungssicherheit", &settings.voice_confidence, confidence, 2)) save();
-    UIComponents::InfoRow("Erkennungssprache", "Deutsch (lokal)");
-    UIComponents::InfoRow("Status", voiceStatus_.empty() ? "Bereit" : voiceStatus_.c_str());
-    if (!voiceRecognized_.empty()) UIComponents::InfoRow("Sprachtext", voiceRecognized_.c_str());
-    if (!voiceBind_.empty()) UIComponents::InfoRow("Bind", voiceBind_.c_str());
-    ImGui::ProgressBar(voiceLevel_, ImVec2(-1, 0), "Mikrofonpegel");
-    UIComponents::SecondaryButton("Mikrofon testen (halten)");
-    const bool testingMicrophone = ImGui::IsItemActive();
-    if (testingMicrophone != voiceMicTestActive_) {
-        voiceMicTestActive_ = testingMicrophone;
-        if (voiceMicTestCallback_) voiceMicTestCallback_(testingMicrophone);
-    }
-    ImGui::TextWrapped("Push-to-Talk halten und auf 'Mikrofon bereit' warten, erst dann sprechen. Das Mikrofon wird nur während Push-to-Talk verwendet. Deutsch muss als Windows-Spracherkennung installiert sein.");
-
-    UIComponents::SectionHeader("Push-to-Talk");
-    if (UIComponents::Toggle("ALT", &settings.voice_ptt_alt)) save();
-    ImGui::SameLine();
-    if (UIComponents::Toggle("STRG", &settings.voice_ptt_ctrl)) save();
-    ImGui::SameLine();
-    if (UIComponents::Toggle("UMSCHALT", &settings.voice_ptt_shift)) save();
-    if (voiceCapturePtt_) {
-        UIComponents::SecondaryButton("Taste drücken... (ESC bricht ab)", ImVec2(0, 0), true);
-        if (ImGui::GetFrameCount() > voiceCaptureFrame_ + 1) {
-            const int key = FindPressedVirtualKey(voiceCaptureIgnoreKeys_);
-            if (key == VK_ESCAPE) voiceCapturePtt_ = false;
-            else if (IsSupportedUiToggleHotkey(key)) {
-                settings.voice_ptt_key = key;
-                voiceCapturePtt_ = false;
-                save();
-            }
-        }
-    } else if (UIComponents::SecondaryButton((GetUiToggleHotkeyLabel(settings.voice_ptt_key) + "##VoicePTT").c_str())) {
-        voiceCapturePtt_ = true;
-        voiceCaptureConfirm_ = false;
-        voiceCaptureFrame_ = ImGui::GetFrameCount();
-        CollectPressedVirtualKeys(voiceCaptureIgnoreKeys_);
-    }
-    if (settings.voice_ptt_key == settings.ui_toggle_hotkey || settings.voice_ptt_key == settings.quickmap_hotkey)
-        ImGui::TextWrapped("Diese Taste ist für ein Binder-Fenster belegt. Bitte eine andere Push-to-Talk-Taste wählen.");
-    UIComponents::Separator();
-    if (UIComponents::SecondaryButton("Geräte aktualisieren") && voiceDevicesRefresh_) voiceDevicesRefresh_();
-    auto deviceCombo = [&](const char* label, std::string& selected,
-                           const std::vector<std::pair<std::string, std::string>>& devices) {
-        std::string display = selected.empty() ? "Windows-Standard" : "Nicht verfügbar";
-        for (const auto& device : devices) if (device.first == selected) display = device.second;
-        if (ImGui::BeginCombo(label, display.c_str())) {
-            if (ImGui::Selectable("Windows-Standard", selected.empty())) { selected.clear(); save(); }
-            for (const auto& device : devices) {
-                ImGui::PushID(device.first.c_str());
-                if (ImGui::Selectable(device.second.c_str(), device.first == selected)) { selected = device.first; save(); }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-    };
-    deviceCombo("Mikrofon", settings.voice_mic_id, voiceMicrophones_);
-    deviceCombo("Stimme", settings.voice_speaker_id, voiceVoices_);
-    if (UIComponents::SecondaryButton("Overlay verschieben")) voiceMoveMode_ = true;
-    ImGui::SameLine();
-    ImGui::TextUnformatted("ESC speichert die Position.");
-    if (UIComponents::SliderFloat("Overlay-Größe", &settings.voice_overlay_scale, 0.5f, 2.0f, "%.2f")) save();
-    UIComponents::EndCard();
-
-    UIComponents::BeginCard("VoiceBindings", 0.0f, true);
-    UIComponents::CardHeader("Sprachbefehle", "Pro Bind in Tastenbelegung freigeben und Aliase hinzufügen");
-    if (keybindManager_) {
-        int count = 0;
-        for (const auto& bind : keybindManager_->GetAll()) {
-            if (!bind.enabled || !bind.voiceEnabled) continue;
-            ++count;
-            ImGui::TextUnformatted(bind.name.c_str());
-            for (const auto& alias : bind.voiceAliases) if (!alias.empty()) ImGui::BulletText("%s", alias.c_str());
-        }
-        if (!count) ImGui::TextWrapped("Noch keine Binds für Sprache freigegeben.");
-    }
-    if (UIComponents::Toggle("Lokalen Verlauf anzeigen", &settings.voice_history_enabled)) {
-        if (!settings.voice_history_enabled) voiceHistory_.clear();
-        save();
-    }
-    if (settings.voice_history_enabled) {
-        if (UIComponents::SecondaryButton("Verlauf löschen")) voiceHistory_.clear();
-        for (const auto& entry : voiceHistory_) ImGui::TextWrapped("%s", entry.c_str());
-    }
-    UIComponents::EndCard();
-}
-
-void MainWindowUI::RenderVoiceDispatchView() {
-    if (!settingsManager_ || !bridge_ || !IsPoliceMember(bridge_->GetLocalFaction())) return;
-    auto& settings = settingsManager_->GetMutable();
-    const auto save = [this]() { if (keybindManager_) keybindManager_->Save(settingsManager_); };
-    UIComponents::BeginCard("VoiceDispatch", 0.0f, true);
-    UIComponents::CardHeader("SAPD Voice Dispatch", "Bestätigung jeder Wanted-Vergabe ist verpflichtend");
-    if (UIComponents::Toggle("SAPD Voice Dispatch aktivieren", &settings.voice_dispatch_enabled)) save();
-    if (UIComponents::Toggle("Nur im Dienst verfügbar", &settings.voice_dispatch_duty_only)) save();
-    ImGui::TextWrapped("Nach dem Einloggen gilt der Dienststatus erst, wenn der Server den Dienstantritt bestätigt hat.");
-    if (UIComponents::Toggle("SAPD-Sprachausgabe", &settings.voice_dispatch_tts_enabled)) save();
-    if (UIComponents::Toggle("Funkfilter für Sprachausgabe", &settings.voice_dispatch_radio_filter)) save();
-    if (UIComponents::Toggle("SAPD-Funkgeräusche aktivieren", &settings.voice_dispatch_sounds_enabled)) save();
-    if (ImGui::SliderInt("SAPD-Lautstärke", &settings.voice_dispatch_volume, 0, 100, "%d%%")) save();
-    if (ImGui::SliderInt("Bestätigungsfrist (Sekunden)", &settings.voice_dispatch_timeout_seconds, 3, 60)) save();
-    if (voiceCaptureConfirm_) {
-        UIComponents::SecondaryButton("Bestätigungstaste drücken... (ESC bricht ab)", ImVec2(0, 0), true);
-        if (ImGui::GetFrameCount() > voiceCaptureFrame_ + 1) {
-            const int key = FindPressedVirtualKey(voiceCaptureIgnoreKeys_);
-            if (key == VK_ESCAPE) voiceCaptureConfirm_ = false;
-            else if (IsSupportedUiToggleHotkey(key)) { settings.voice_dispatch_confirm_key = key; voiceCaptureConfirm_ = false; save(); }
-        }
-    } else if (UIComponents::SecondaryButton((GetUiToggleHotkeyLabel(settings.voice_dispatch_confirm_key) + "##VoiceConfirm").c_str())) {
-        voiceCaptureConfirm_ = true;
-        voiceCapturePtt_ = false;
-        voiceCaptureFrame_ = ImGui::GetFrameCount();
-        CollectPressedVirtualKeys(voiceCaptureIgnoreKeys_);
-    }
-    if (settings.voice_dispatch_confirm_key == settings.ui_toggle_hotkey || settings.voice_dispatch_confirm_key == settings.quickmap_hotkey)
-        ImGui::TextWrapped("Diese Bestätigungstaste ist bereits belegt. Bitte eine andere Taste wählen.");
-    ImGui::TextWrapped("Ohne ausdrückliche Bestätigung wird keine Wanted-Vergabe gesendet. ESC bricht den Vorgang ab.");
-    UIComponents::EndCard();
-}
-
 void MainWindowUI::RenderModsView() {
     RenderModsTabs();
 
@@ -1350,7 +1201,7 @@ void MainWindowUI::RenderSettingsTabs() {
     if (UIComponents::SubTabItem("General", currentSettingsSubtab_ == SettingsSubtab::General)) {
         currentSettingsSubtab_ = SettingsSubtab::General;
     }
-    if (UIComponents::SubTabItem("Appearance", currentSettingsSubtab_ == SettingsSubtab::Appearance)) {
+    if (UIComponents::SubTabItem("Stil", currentSettingsSubtab_ == SettingsSubtab::Appearance)) {
         currentSettingsSubtab_ = SettingsSubtab::Appearance;
     }
     if (UIComponents::SubTabItem("QuickMap", currentSettingsSubtab_ == SettingsSubtab::QuickMap)) {
@@ -1398,6 +1249,13 @@ void MainWindowUI::RenderSettingsGeneralTab() {
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Zeigt erhaltenen Trefferschaden (HP und Weste) nur in deinem Chat.");
+    }
+
+    if (UIComponents::Toggle("Automatisch t\xC3\xA4" "glich Daily-Case anfordern", &settings.auto_daily_case)) {
+        persistSettings();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Fordert das Case nach der entsprechenden Servermeldung mit /dailycase an.");
     }
 
     UIComponents::EndCard();
@@ -1507,10 +1365,10 @@ void MainWindowUI::RenderSettingsAppearanceTab() {
     auto& theme = ThemeManager::Instance();
 
     UIComponents::BeginCard("AppearanceSettingsCard", 0.0f, true);
-    UIComponents::CardHeader("Appearance", "Feste Basis mit benutzerdefiniertem Akzent");
+    UIComponents::CardHeader("Stil", "Waehle das Aussehen des Binder-Menues");
 
     int selectedThemeIndex = FindThemeNameIndex(settings.theme_name);
-    if (UIComponents::Combo("Theme", &selectedThemeIndex, kThemeNames, IM_ARRAYSIZE(kThemeNames))) {
+    if (UIComponents::Combo("Stil", &selectedThemeIndex, kThemeNames, IM_ARRAYSIZE(kThemeNames))) {
         settings.theme_name = kThemeNames[selectedThemeIndex];
         applyAppearanceSettings();
         persistSettings();
@@ -1525,6 +1383,11 @@ void MainWindowUI::RenderSettingsAppearanceTab() {
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Regelt die Glas-Transparenz der NLBinder-Oberflaeche. 0%% entspricht der Standard-Deckkraft.");
+    }
+    if (theme.GetActiveThemeId() == "christmas") {
+        ImGui::TextWrapped("Weihnachten verwendet festliche rote Akzente. Deine eigene Akzentfarbe bleibt fuer andere Stile gespeichert.");
+        UIComponents::EndCard();
+        return;
     }
     UIComponents::Separator("Akzentfarbe");
 
@@ -1827,7 +1690,7 @@ void MainWindowUI::RenderSettingsTachoCard() {
     }
     ImGui::EndDisabled();
     ImGui::TextColored(theme.GetColor(ThemeColorRole::TextMuted),
-        "Liest deine aktuellen Stats und Jobskills erneut ein.");
+        "Liest deine aktuellen Statistiken erneut ein. Jobskills aktualisieren sich durch Jobmeldungen.");
     if (!stateSynchronizationError_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, theme.GetColor(ThemeColorRole::Warning));
         ImGui::TextWrapped("%s", stateSynchronizationError_.c_str());
@@ -2152,8 +2015,7 @@ void MainWindowUI::RefreshKeybindList() {
 }
 
 bool MainWindowUI::IsCapturingKey() const {
-    return editorUI_.IsCapturingKey() || uiHotkeyCaptureActive_ || quickMapHotkeyCaptureActive_
-        || voiceCapturePtt_ || voiceCaptureConfirm_;
+    return editorUI_.IsCapturingKey() || uiHotkeyCaptureActive_ || quickMapHotkeyCaptureActive_;
 }
 
 bool MainWindowUI::WasCloseRequested() const {

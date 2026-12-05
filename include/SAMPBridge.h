@@ -22,7 +22,6 @@
 #include "ServerStatsSnapshot.h"
 #include "StatsDialogRPCAdapter.h"
 #include "SpeedTicketFlow.h"
-#include "VoiceDispatchFlow.h"
 #include "JobSkillsSnapshot.h"
 #include "DeathMessageRPCAdapter.h"
 #include "JobChatAdapter.h"
@@ -71,15 +70,6 @@ public:
     void ObserveWantedCommand(const std::string& cmd) const;
     bool SendSimulatedKillMessage(const std::string& text, std::string& error) const;
     bool RequestSpeedTicket(const std::string& arguments, std::string& error);
-    // Voice dispatch calls and getters must run on the game thread.
-    // Missing or throwing providers deny dispatch; rechecked before each action.
-    void SetVoiceDispatchAccessProvider(std::function<bool()> provider) { voiceDispatchAccessProvider_ = std::move(provider); }
-    bool RequestVoiceDispatch(const std::string& recognized, const std::string& player,
-        const std::string& offence, bool confident, unsigned long timeoutMs, std::string& error);
-    bool ConfirmVoiceDispatch();
-    void CancelVoiceDispatch();
-    const keybinder::VoiceDispatchFlow& GetVoiceDispatchFlow() const { return voiceDispatchFlow_; }
-    std::vector<std::pair<int, std::string>> GetVoiceDispatchPlayers() const;
     std::string GetLocalFaction() const;
     std::string GetSynchronizedFaction() const;
     void SetLocalFactionProvider(std::function<std::string()> provider) { localFactionProvider_ = std::move(provider); }
@@ -244,9 +234,6 @@ private:
     void CloseStartupStatsDialog(unsigned long now);
     void UpdateSpeedTicketFlow(unsigned long now);
     bool SendSpeedDialogChoice(const keybinder::SpeedTicketAction& action);
-    keybinder::VoiceDispatchContext CaptureVoiceDispatchContext() const;
-    void UpdateVoiceDispatchFlow(unsigned long now);
-    void ClearVoiceDispatchDialogs();
     void UpdateStartupJobSkills(unsigned long now);
     void UpdateWantedRefresh(unsigned long now);
     bool ShouldDisplayWantedChat(const jobs::JobChatEvent& event);
@@ -545,7 +532,6 @@ private:
     std::unique_ptr<keybinder::StatsDialogRPCAdapter> statsDialogAdapter_;
     keybinder::ServerStatsSnapshot synchronizedStats_;
     std::function<std::string()> localFactionProvider_;
-    std::function<bool()> voiceDispatchAccessProvider_;
     std::function<bool(const keybinder::ServerStatsSnapshot&)> statsSynchronizedCallback_;
     bool startupStatsConnected_ = false;
     bool startupStatsRequested_ = false;
@@ -571,10 +557,6 @@ private:
     std::atomic<bool> captureSpeedDialogs_{false};
     std::vector<keybinder::StatsDialogEvent> speedTicketDialogs_;
     std::vector<keybinder::StatsDialogEvent> pendingSpeedDialogs_;
-    keybinder::VoiceDispatchFlow voiceDispatchFlow_;
-    std::atomic<bool> captureVoiceDispatchDialogs_{false};
-    std::vector<keybinder::StatsDialogEvent> voiceDispatchDialogs_;
-    std::vector<keybinder::StatsDialogEvent> pendingVoiceDispatchDialogs_;
     bool startupJobSkillsRequested_ = false;
     bool startupJobSkillsComplete_ = false;
     bool startupJobSkillsFailed_ = false;

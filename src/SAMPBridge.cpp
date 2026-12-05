@@ -832,8 +832,6 @@ void SAMPBridge::Shutdown() {
     captureSpeedDialogs_.store(false, std::memory_order_release);
     speedTicketFlow_.Reset();
     pendingSpeedDialogs_.clear();
-    voiceDispatchFlow_.Reset();
-    ClearVoiceDispatchDialogs();
     {
         std::lock_guard<std::mutex> lock(wantedRefreshMutex_);
         wantedRefresh_.Reset();
@@ -1128,7 +1126,6 @@ void SAMPBridge::Update() {
     UpdateCombatChat(now);
     UpdateStartupStats(now);
     UpdateSpeedTicketFlow(now);
-    UpdateVoiceDispatchFlow(now);
     UpdateStartupJobSkills(now);
     UpdateWantedRefresh(now);
 
@@ -3517,7 +3514,7 @@ void SAMPBridge::UpdateWantedRefresh(unsigned long now) {
     context.localActive = player && player->m_bIsActive && !player->m_bIsWasted && !player->m_bDoesSpectating;
     context.policeAllowed = context.connected && keybinder::IsPoliceMember(GetLocalFaction());
     context.busy = GetInput() == nullptr || manualInputOwner_ != nullptr || IsChatOpen()
-        || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive() || voiceDispatchFlow_.IsActive() || manualStateSyncPending_
+        || IsDialogOpen() || IsCursorActive() || speedTicketFlow_.IsActive() || manualStateSyncPending_
         || (startupStatsRequested_ && !startupStatsComplete_ && !startupStatsFailed_)
         || (startupJobSkillsRequested_ && !startupJobSkillsComplete_ && !startupJobSkillsFailed_);
     if (engineInputBlocked_) {

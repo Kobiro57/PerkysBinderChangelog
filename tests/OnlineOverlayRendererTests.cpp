@@ -538,6 +538,7 @@ bool TestWantedOverlayFiltersByRangeAndBuildsCountRows() {
 
     OnlineOverlayController controller;
     controller.Initialize(&settings, &manager);
+    controller.SetGameStateProvider([] { OnlineGameOverlayState state; state.connected = state.policeMember = true; return state; });
     controller.Update(0.0f);
 
     const PersistentOverlayData& wanted = controller.GetWantedOverlayData();
@@ -573,6 +574,7 @@ bool TestWantedOverlayMaxZeroMeansNoUpperLimit() {
 
     OnlineOverlayController controller;
     controller.Initialize(&settings, &manager);
+    controller.SetGameStateProvider([] { OnlineGameOverlayState state; state.connected = state.policeMember = true; return state; });
     controller.Update(0.0f);
 
     const PersistentOverlayData& wanted = controller.GetWantedOverlayData();
@@ -599,6 +601,7 @@ bool TestWantedOverlaySwapsInvertedRange() {
 
     OnlineOverlayController controller;
     controller.Initialize(&settings, &manager);
+    controller.SetGameStateProvider([] { OnlineGameOverlayState state; state.connected = state.policeMember = true; return state; });
     controller.Update(0.0f);
 
     const PersistentOverlayData& wanted = controller.GetWantedOverlayData();
@@ -627,6 +630,7 @@ bool TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts() {
     manager.UpdateFromPlayers(players, 12345, "KOBiRO");
     OnlineGameOverlayState game;
     game.connected = true;
+    game.policeMember = true;
     game.players = {{0, " lesCH "}, {42, "KOBiRO"}, {-1, "Invalid"}, {1004, "OutOfRange"}};
     OnlineOverlayController controller;
     controller.Initialize(&settings, &manager);
@@ -646,8 +650,7 @@ bool TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts() {
     // Reconnecting with different IDs must not keep the previous session's IDs.
     game.connected = false;
     controller.Update(0.6f);
-    ASSERT_EQ(wanted.countRows[0].label, std::string("Lesch"));
-    ASSERT_EQ(wanted.countRows[1].label, std::string("KOBiRO"));
+    ASSERT_TRUE(!wanted.visible);
     game.connected = true;
     game.players[0].id = 17;
     game.players[1].id = 44;
@@ -663,7 +666,7 @@ bool TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts() {
     ASSERT_EQ(wanted.countRows[1].label, std::string("KOBiRO (44)"));
     settings.GetMutable().online_enabled = false;
     controller.Update(0.0f);
-    ASSERT_EQ(wanted.countRows[1].label, std::string("KOBiRO"));
+    ASSERT_TRUE(!wanted.visible);
     return true;
 }
 
@@ -685,6 +688,7 @@ bool TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay() {
     manager.UpdateFromPlayers(players, 12345, "Officer");
     OnlineGameOverlayState game;
     game.connected = true;
+    game.policeMember = true;
     game.players = {{1, "SchweineBacke"}, {2, "GebriL"}, {3, "Orange"}};
     OnlineOverlayController controller;
     controller.Initialize(&settings, &manager);
@@ -709,6 +713,34 @@ bool TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay() {
     ASSERT_TRUE(window->Size.x > 220.0f); // The full record is no longer forced into the old 220px count card.
     ASSERT_TRUE(!window->DrawList->VtxBuffer.empty());
     imgui.EndFrame();
+    return true;
+}
+
+bool TestWantedOverlayRequiresConnectedPoliceMember() {
+    SettingsManager settings;
+    settings.GetMutable().online_enabled = true;
+    settings.GetMutable().online_wanted_overlay_enabled = true;
+    OnlineDataManager manager;
+    auto wantedPlayer = BuildRawPlayer("42", "Wanted", std::string(), "Ballas");
+    wantedPlayer.wanted = 30;
+    manager.UpdateFromPlayers({wantedPlayer}, 12345, "Officer");
+    OnlineGameOverlayState game;
+    game.connected = true;
+    OnlineOverlayController controller;
+    controller.Initialize(&settings, &manager);
+    controller.SetGameStateProvider([&] { return game; });
+    controller.Update(0.0f);
+    ASSERT_TRUE(!controller.GetWantedOverlayData().visible); // Unknown/civilian faction.
+    game.policeMember = true;
+    controller.Update(0.6f);
+    ASSERT_TRUE(controller.GetWantedOverlayData().visible);
+    game.policeMember = false;
+    controller.Update(0.6f);
+    ASSERT_TRUE(!controller.GetWantedOverlayData().visible); // Faction changed.
+    game.policeMember = true;
+    game.connected = false;
+    controller.Update(0.6f);
+    ASSERT_TRUE(!controller.GetWantedOverlayData().visible); // Disconnected.
     return true;
 }
 
@@ -1208,6 +1240,7 @@ int RunOnlineOverlayRendererTests() {
     RUN_TEST(TestWantedOverlaySwapsInvertedRange);
     RUN_TEST(TestWantedOverlayUsesCurrentIngameIdsAndPreservesWantedCounts);
     RUN_TEST(TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay);
+    RUN_TEST(TestWantedOverlayRequiresConnectedPoliceMember);
     RUN_TEST(TestWantedOverlayDisabledByDefault);
     RUN_TEST(TestGameHudUsesLiveStateAndOriginalAppearance);
     RUN_TEST(TestPlayerListsRespectIndependentFriendAndEnemyVisibility);
