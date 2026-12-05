@@ -929,12 +929,18 @@ void MainWindowUI::RenderSidebar() {
     UIComponents::EndCard();
 }
 
+static WORD GetSidebarLogoResourceId() {
+    return ThemeManager::Instance().GetActiveThemeId() == "christmas"
+        ? IDR_IMAGE_NL_LOGO_CHRISTMAS : IDR_IMAGE_NL_LOGO;
+}
+
 bool MainWindowUI::EnsureSidebarLogoLoaded() {
     if (textureManager_ == nullptr || deviceGetter_ == nullptr) {
         return false;
     }
 
-    const std::string sidebarLogoTextureKey = TextureManager::GetResourceTextureKey(IDR_IMAGE_NL_LOGO);
+    const WORD resourceId = GetSidebarLogoResourceId();
+    const std::string sidebarLogoTextureKey = TextureManager::GetResourceTextureKey(resourceId);
     if (textureManager_->HasTexture(sidebarLogoTextureKey)) {
         return true;
     }
@@ -946,7 +952,17 @@ bool MainWindowUI::EnsureSidebarLogoLoaded() {
         return false;
     }
 
-    return textureManager_->LoadTextureFromResource(IDR_IMAGE_NL_LOGO, device);
+    if (textureManager_->LoadTextureFromResource(resourceId, device)) {
+        return true;
+    }
+    // Older D3D9 devices may reject the larger holiday texture. Keep the
+    // original logo visible if it is already loaded or can be loaded instead.
+    if (resourceId != IDR_IMAGE_NL_LOGO) {
+        const auto fallbackKey = TextureManager::GetResourceTextureKey(IDR_IMAGE_NL_LOGO);
+        return textureManager_->HasTexture(fallbackKey)
+            || textureManager_->LoadTextureFromResource(IDR_IMAGE_NL_LOGO, device);
+    }
+    return false;
 }
 
 void MainWindowUI::RenderSidebarLogo() {
@@ -954,8 +970,12 @@ void MainWindowUI::RenderSidebarLogo() {
         return;
     }
 
-    const std::string sidebarLogoTextureKey = TextureManager::GetResourceTextureKey(IDR_IMAGE_NL_LOGO);
+    const std::string sidebarLogoTextureKey = TextureManager::GetResourceTextureKey(GetSidebarLogoResourceId());
     TextureInfo* logo = textureManager_->GetTexture(sidebarLogoTextureKey);
+    if ((logo == nullptr || logo->texture == nullptr || logo->width <= 0 || logo->height <= 0)
+        && GetSidebarLogoResourceId() != IDR_IMAGE_NL_LOGO) {
+        logo = textureManager_->GetTexture(TextureManager::GetResourceTextureKey(IDR_IMAGE_NL_LOGO));
+    }
     if (logo == nullptr || logo->texture == nullptr || logo->width <= 0 || logo->height <= 0) {
         return;
     }
@@ -977,26 +997,7 @@ void MainWindowUI::RenderSidebarLogo() {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
     }
 
-    const ImVec2 logoPos = ImGui::GetCursorScreenPos();
     ImGui::Image(reinterpret_cast<ImTextureID>(logo->texture), ImVec2(drawWidth, drawHeight));
-    if (ThemeManager::Instance().GetActiveThemeId() == "christmas") {
-        // A small decorative cap overlays only the logo; the original image stays intact.
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const float s = (std::min)(drawWidth * 0.19f, Scale(36.0f));
-        const float x = logoPos.x + drawWidth * 0.70f;
-        const float y = logoPos.y + drawHeight * 0.12f;
-        draw->AddTriangleFilled(ImVec2(x, y + s * 0.7f), ImVec2(x + s, y + s * 0.7f),
-            ImVec2(x + s * 0.70f, y), IM_COL32(202, 39, 50, 255));
-        draw->AddLine(ImVec2(x, y + s * 0.73f), ImVec2(x + s, y + s * 0.73f),
-            IM_COL32(250, 246, 239, 255), s * 0.20f);
-        draw->AddCircleFilled(ImVec2(x + s * 0.70f, y), s * 0.14f, IM_COL32(250, 246, 239, 255));
-        for (int i = 0; i < 9; ++i) {
-            const float dx = static_cast<float>((i * 43 + 11) % 97) / 100.0f;
-            const float dy = static_cast<float>((i * 31 + 7) % 83) / 100.0f;
-            draw->AddCircleFilled(ImVec2(logoPos.x + drawWidth * dx, logoPos.y + drawHeight * dy),
-                (std::max)(1.0f, Scale(1.3f)), IM_COL32(255, 255, 255, 170));
-        }
-    }
     ImGui::Dummy(ImVec2(0.0f, ThemeManager::Instance().GetSpacing(ThemeSpacingRole::InnerSpacingY) * 0.8f));
 }
 

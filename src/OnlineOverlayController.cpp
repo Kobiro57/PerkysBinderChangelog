@@ -1,6 +1,7 @@
 #include "../include/OnlineOverlayController.h"
 #include "../include/WantedPresentation.h"
 #include "../include/LocalFactionAccess.h"
+#include "../include/StreamedPlayerCount.h"
 #ifndef KEYBINDER_TESTING
 #include "CWorld.h"
 #include "CPlayerInfo.h"
@@ -186,8 +187,7 @@ OnlineGameOverlayState OnlineOverlayController::CaptureGameState(SAMPBridge* bri
         OnlineMarkerPlayer player;
         player.id = id;
         player.name = info->m_szNick;
-        auto* remote = info->m_pPlayer;
-        if (remote != nullptr && remote->m_pPed != nullptr && remote->m_pPed->m_pGamePed != nullptr) {
+        if (IsStreamedHumanPlayer(info)) {
             ++state.streamedPlayers;
         }
         state.players.push_back(std::move(player));
@@ -552,14 +552,14 @@ void OnlineOverlayController::UpdateWantedOverlay() {
     struct WantedEntry {
         std::string name;
         int wanted = 0;
-        std::optional<int> level, crimes;
+        std::optional<int> level;
     };
     std::vector<WantedEntry> entries;
     for (const auto& player : snapshot.WantedPlayers()) {
         const int w = player.wanted;
         if (w <= 0 || w < minWanted) continue;
         if (maxWanted > 0 && w > maxWanted) continue;
-        entries.push_back({player.name, w, player.wantedLevel, player.wantedCrimes});
+        entries.push_back({player.name, w, player.wantedLevel});
     }
 
     if (entries.empty()) {
@@ -588,7 +588,7 @@ void OnlineOverlayController::UpdateWantedOverlay() {
             }
         }
         rows.push_back({std::move(label), e.wanted,
-            BuildWantedOverlayLine(e.name, playerId, e.level, e.wanted, e.crimes), WantedPointsRgb(e.wanted)});
+            BuildWantedOverlayLine(e.name, playerId, e.level, e.wanted), WantedPointsRgb(e.wanted)});
     }
 
     wantedOverlay_.visible = true;

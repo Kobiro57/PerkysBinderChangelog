@@ -17,9 +17,9 @@ inline std::string WantedNumber(const std::optional<int>& number) {
 }
 
 inline std::string BuildWantedOverlayLine(const std::string& name, const std::optional<int>& playerId,
-    const std::optional<int>& level, int points, const std::optional<int>& crimes) {
+    const std::optional<int>& level, int points) {
     const std::string id = playerId && *playerId >= 0 && *playerId < 1004 ? std::to_string(*playerId) : "?";
     return name + " (" + id + ") - WP-Level: " + WantedNumber(level)
-        + " - WPS: " + std::to_string(points) + " - Taten: " + WantedNumber(crimes);
+        + " - WPS: " + std::to_string(points);
 }
 } // namespace keybinder

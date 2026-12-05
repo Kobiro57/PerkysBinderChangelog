@@ -156,7 +156,8 @@ bool UploadDecodedTexture(const std::string& textureKey,
     }
 
     const int maxTextureSize =
-        (textureKey == TextureManager::GetResourceTextureKey(IDR_GTASA_MAP)
+        (textureKey == TextureManager::GetResourceTextureKey(IDR_IMAGE_NL_LOGO_CHRISTMAS)
+            || textureKey == TextureManager::GetResourceTextureKey(IDR_GTASA_MAP)
             || textureKey == TextureManager::GetResourceTextureKey(IDR_GTASA_SATELLITE_MAP))
             ? 2048
             : TextureManager::MAX_TEXTURE_SIZE;

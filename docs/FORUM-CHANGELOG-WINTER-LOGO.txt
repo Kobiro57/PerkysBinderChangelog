@@ -1,0 +1,9 @@
+NLBinder v0.1.4 – Winterlogo und Pedslots
+
+• Weihnachtslogo im Weihnachtsthema aktualisiert.
+• Als NPC markierte Einträge werden im Pedslots-Overlay nicht als Spieler gezählt.
+• Die Tatenanzeige im Wanted-Overlay wurde entfernt, da ihre automatische Aktualisierung nicht zuverlässig nachgewiesen ist. Name, ID, Wantedlevel, Punkte und Farben bleiben erhalten.
+
+Die Unterscheidung ist auf die vom Server übermittelte NPC-Kennzeichnung
+angewiesen. Automatisierte Tests und Release-Build sind ausgeführt; ein neuer
+Live-Test im Spiel steht noch aus.

@@ -1,0 +1,17 @@
+ Keybinder.rc                         |   1 +
+ Keybinder.vcxproj                    |   3 +-
+ include/ResourceIds.h                |   1 +
+ include/StreamedPlayerCount.h        |  14 +++
+ include/WantedPresentation.h         |   4 +-
+ res/NLLogoChristmas.png              | Bin 0 -> 1453345 bytes
+ src/MainWindowUI.cpp                 |  45 ++++-----
+ src/OnlineOverlayController.cpp      |  10 +-
+ src/TextureManager.cpp               |   3 +-
+ tests/OnlineOverlayRendererTests.cpp |  32 ++++++-
+ tests/WantedPresentationTests.cpp    |  16 ++--
+ tools/check_winter_logo.bat          |  21 +++++
+ tools/export_winter_logo.bat         |   9 ++
+ tools/export_winter_logo.py          | 128 ++++++++++++++++++++++++++
+ tools/publish_winter_logo.bat        |   9 ++
+ tools/publish_winter_logo.py         | 173 +++++++++++++++++++++++++++++++++++
+ 16 files changed, 428 insertions(+), 41 deletions(-)

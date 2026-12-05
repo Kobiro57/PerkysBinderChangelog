@@ -7,6 +7,7 @@
 #include "../include/WantedPresentation.h"
 #include "../include/OnlineDataManager.h"
 #include "../include/OnlinePlayerInfoService.h"
+#include "../include/StreamedPlayerCount.h"
 #include "../include/SettingsManager.h"
 
 #include "../include/imgui-1.92.7/imgui.h"
@@ -697,8 +698,8 @@ bool TestNewWantedFieldsAndPlayerColorsUseTheOriginalOverlay() {
     const auto& wanted = controller.GetWantedOverlayData();
     ASSERT_TRUE(wanted.visible);
     ASSERT_EQ(wanted.countRows.size(), std::size_t(3));
-    ASSERT_EQ(wanted.countRows[0].displayText, std::string("SchweineBacke (1) - WP-Level: 4 - WPS: 40 - Taten: 3"));
-    ASSERT_EQ(wanted.countRows[2].displayText, std::string("GebriL (2) - WP-Level: 0 - WPS: 6 - Taten: 1"));
+    ASSERT_EQ(wanted.countRows[0].displayText, std::string("SchweineBacke (1) - WP-Level: 4 - WPS: 40"));
+    ASSERT_EQ(wanted.countRows[2].displayText, std::string("GebriL (2) - WP-Level: 0 - WPS: 6"));
     ASSERT_EQ(wanted.countRows[0].textColorRgb, std::optional<std::uint32_t>(0x00FF3030u));
     ASSERT_EQ(wanted.countRows[1].textColorRgb, std::optional<std::uint32_t>(0x00FFAA33u));
     ASSERT_EQ(wanted.countRows[2].textColorRgb, std::optional<std::uint32_t>(0x0066DD66u));
@@ -1220,8 +1221,35 @@ bool TestRedCountyBrotherhoodMembershipAndQuickFilter() {
 
 } // namespace
 
+bool TestStreamedPedCountExcludesNativeNpcs() {
+    struct MockPed { void* m_pGamePed = nullptr; };
+    struct MockRemote { MockPed* m_pPed = nullptr; };
+    struct MockInfo { bool m_bIsNPC = false; MockRemote* m_pPlayer = nullptr; };
+
+    int playerPed = 0;
+    MockPed ped{&playerPed};
+    MockRemote remote{&ped};
+    MockInfo human{false, &remote};
+    MockInfo npc{true, &remote};
+    MockInfo noRemote{false, nullptr};
+    MockRemote noPed{nullptr};
+    MockInfo noPedInfo{false, &noPed};
+    MockPed notStreamed{};
+    MockRemote noGamePed{&notStreamed};
+    MockInfo noGamePedInfo{false, &noGamePed};
+    ASSERT_TRUE(keybinder::IsStreamedHumanPlayer(&human));
+    ASSERT_TRUE(!keybinder::IsStreamedHumanPlayer(&npc));
+    ASSERT_TRUE(!keybinder::IsStreamedHumanPlayer(&noRemote));
+    ASSERT_TRUE(!keybinder::IsStreamedHumanPlayer(&noPedInfo));
+    ASSERT_TRUE(!keybinder::IsStreamedHumanPlayer(&noGamePedInfo));
+    ASSERT_TRUE(!keybinder::IsStreamedHumanPlayer<MockInfo>(nullptr));
+    return true;
+}
+
 int RunOnlineOverlayRendererTests() {
     g_state = {};
+
+    RUN_TEST(TestStreamedPedCountExcludesNativeNpcs);
 
     RUN_TEST(TestParseModeSupportsHoldAndFallback);
     RUN_TEST(TestShowHideAndToggleRespectSettingsAndCallbacks);

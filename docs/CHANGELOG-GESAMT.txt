@@ -1485,3 +1485,11 @@ NLBinder v0.1.4 – Winterausgabe
 Automatisierte Tests und Release-Build wurden ausgeführt; ein neuer Live-Test
 im Spiel steht noch aus. Jobskills lassen sich nur aus verfügbaren Serverdaten
 aktualisieren; ein vollständiger Hintergrundabgleich ist nicht zugesichert.
+
+NLBinder v0.1.4 – Winterlogo und Pedslots
+
+• Das bereitgestellte Weihnachtslogo wird im Weihnachtsthema verwendet.
+• Serverseitig als NPC markierte Einträge werden im Pedslots-Overlay nicht als Spieler gezählt.
+• Die Tatenanzeige wurde aus dem Wanted-Overlay entfernt, da ihre automatische Aktualisierung nicht zuverlässig nachgewiesen ist. Name, ID, Wantedlevel, Wantedpunkte und Farben bleiben erhalten.
+
+Die NPC-Erkennung hängt von der Serverkennzeichnung ab; ein neuer Live-Test im Spiel steht noch aus.
