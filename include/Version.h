@@ -4,5 +4,5 @@
 */
 #pragma once
 
-#define NLBINDER_VERSION "0.1.4"
+#define NLBINDER_VERSION "0.1.5"
 #define NLBINDER_CREDITS "perkys & edited by KOBiRO"

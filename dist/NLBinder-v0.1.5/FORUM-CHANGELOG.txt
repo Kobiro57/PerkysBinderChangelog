@@ -1,0 +1,37 @@
+NLBinder v0.1.5 – Changelog in Kurzfassung
+by perkys & edited by KOBiRO
+
+Neueste Änderungen
+------------------
+- Versionsanzeige und Startmeldung auf v0.1.5 aktualisiert.
+- Weihnachtstheme mit roter Gestaltung und neuem Weihnachtslogo ergänzt; das ursprüngliche Design bleibt unter Einstellungen → Stil auswählbar.
+- Pedslots zählt serverseitig als NPC markierte Einträge nicht mehr als Spieler.
+- Wanted-Overlay und Gesucht-Labels für Polizisten überarbeitet; Name, Spieler-ID, Wantedlevel und Wantedpunkte bleiben sichtbar, die Farbe richtet sich nach den Punkten.
+- Die Tatenanzeige im Wanted-Overlay wurde entfernt, da ihre automatische Aktualisierung nicht zuverlässig nachgewiesen ist.
+- Daily-Case-Anforderung lässt sich in den Einstellungen aktivieren; nach der passenden Servermeldung wird /dailycase angefordert.
+- Job-Feed erfasst Lohnmeldungen mit Bonus „Gefragter Beruf“ und aktuelle Job-Skillmeldungen.
+- Keine automatische /jobskills-Eingabe mehr: gespeicherte Werte bleiben erhalten und neue Skillmeldungen werden übernommen.
+- Die Sprachsteuerung wurde entfernt.
+
+Weitere bisherige Änderungen
+----------------------------
+- Holzfäller, Bauarbeiter und Hafenarbeiter ergänzt; Skilltrees für Holzfäller und Bauarbeiter eingepflegt.
+- Verschiebbare Overlays für Ort, Fortbewegungsmittel, Pedslots, Ausdauer sowie Drogen-Cooldown und Nachwirkung ergänzt.
+- Freunde- und Feinde-Radar getrennt; Fraktion oder Gang wird anhand vorhandener Onlinedaten angezeigt.
+- Red County Brotherhood ergänzt; /claims zeigt deren Flaggenorte auf der Quick Map.
+- /sprays mit bearbeitbaren Punkten, Entfernungssortierung und Navigation ergänzt. /spraytour und /claimstour führen zu den jeweils nächsten Zielen.
+- GPS um eigene gespeicherte Ziele, rote Checkpoints und eine Ankunftsmeldung erweitert.
+- /speed an den aktuellen Wantedkatalog angepasst und auf Polizeimitglieder beschränkt.
+- Kill- und Todeszähler, eigene Killtexte, Variablen und die Funktion „Kill simulieren“ ergänzt beziehungsweise überarbeitet.
+- Automatische und manuelle Statistik-Synchronisation, Damagelog und Todeserkennung überarbeitet.
+- Tacho und automatischen Motorstart verbessert; serverseitiger automatischer Motorstart wird berücksichtigt.
+- /reconnect für Nova Launcher beziehungsweise OpenMP ergänzt.
+- Ingame-Forum mit automatischer Browser-Einrichtung und verbesserter Tastatureingabe ergänzt.
+- Waffenicons und ausgewählte Interface-Elemente anpassbar gemacht; {input} für eigene Textabfragen ergänzt.
+- Unerwünschte Online-Watcher-, Alarm- und AFK-Abfragefunktionen sowie die automatische Polizeifunk-Ortung entfernt.
+
+Hinweise
+--------
+- NPCs ohne entsprechende Serverkennzeichnung können weiterhin im Pedslots-Zähler erscheinen.
+- Ohne passende Serverdaten ist ein vollständiger automatischer Erstabgleich aller Jobskills nicht möglich.
+- Die Daily-Case-Meldung bestätigt das Anfordern; ob das Case serverseitig abgeholt wurde, bestätigt der Server.

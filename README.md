@@ -1,12 +1,12 @@
 # NLBinder – PerkysBinderChangelog
 
-Aktuell: **NLBinder v0.1.4 Winter-Logo**.
+Aktuell: **NLBinder v0.1.5**.
 
-- [Anleitung und Grenzen](docs/NLBinder-WINTER-LOGO-DE.md)
-- [Forum-Changelog](docs/FORUM-CHANGELOG-WINTER-LOGO.txt)
-- [Aktuelle ASI](dist/NLBinder-v0.1.4-winter-logo/NLBinder.asi)
-- [Prüfbericht](dist/NLBinder-v0.1.4-winter-logo/PRUEFBERICHT.json)
-- [Änderungen](docs/review/winter-logo-changes.patch)
-- [Änderungsübersicht](docs/review/WINTER-LOGO-DIFFSTAT.txt)
+- [Anleitung und Grenzen](docs/NLBinder-v0.1.5-DE.md)
+- [Forum-Changelog](docs/CHANGELOG-KURZ-v0.1.5.txt)
+- [Aktuelle ASI](dist/NLBinder-v0.1.5/NLBinder.asi)
+- [Prüfbericht](dist/NLBinder-v0.1.5/PRUEFBERICHT.json)
+- [Änderungen](docs/review/v015-changes.patch)
+- [Änderungsübersicht](docs/review/V015-DIFFSTAT.txt)
 
 Frühere Versionen und ihre Historie bleiben erhalten.
